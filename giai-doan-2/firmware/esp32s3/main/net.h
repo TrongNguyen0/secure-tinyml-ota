@@ -19,5 +19,8 @@ typedef int (*net_sink_t)(void *ctx, const uint8_t *data, size_t len);
 int net_get(const char *url, net_sink_t sink, void *ctx, size_t max_len);
 int net_get_buf(const char *url, uint8_t *buf, size_t cap, size_t *len);
 
-/* POST JSON to <server url><path> with the device's id and bearer token. Returns the HTTP status or -1. */
+/* Signed API request to <server url><path> (identity.h, core/reqsig.h): GET when body is NULL, else POST of JSON.
+ * A 200 response body goes into out (if given). Returns the HTTP status, -1 on transport/signing error, -2 if the
+ * response did not fit. */
+int net_api(const char *method, const char *path, const char *body, uint8_t *out, size_t cap, size_t *out_len);
 int net_post_json(const char *path, const char *json);

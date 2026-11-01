@@ -31,6 +31,9 @@ typedef struct {
     int (*save)(void *ctx, const store_state_t *st);  /* must be atomic */
     void *ctx;
     uint32_t slot_size;
+    /* optional: write out anything buffered (flash encryption needs 16-byte aligned writes, so the device's HAL
+     * collects data into 16-byte blocks; store_finish calls this before declaring the image complete) */
+    int (*flush)(void *ctx, int slot);
 } store_hal_t;
 
 typedef struct {

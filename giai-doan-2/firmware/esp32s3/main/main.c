@@ -5,6 +5,8 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "identity.h"
+#include "node.h"
 #include "vibe_features.h"
 #include "model.h"
 #include "net.h"
@@ -31,6 +33,7 @@ void app_main(void)
     bool collect = !strcmp(cfg.mode, "collect");
     ESP_LOGI(TAG, "firmware seq %lu, mode %s", (unsigned long)app_fw_seq(), cfg.mode);
 
+    ESP_ERROR_CHECK(identity_init());  /* generates the device key on first boot */
     features_init();
     telemetry_init();
     if (!collect)
@@ -40,6 +43,7 @@ void app_main(void)
     if (collect)
         return;
     net_start();
+    node_init();
     telemetry_start();
     updater_start();
 }

@@ -86,9 +86,9 @@ static void dsp_task(void *arg)
             }
             int64_t t0 = esp_timer_get_time();
             features_compute(win, feat);
-            float score, threshold;
-            if (model_score(feat, &score, &threshold) == 0 && isfinite(score))
-                telemetry_record(score, threshold, (uint32_t)(esp_timer_get_time() - t0));
+            model_result_t r;
+            if (model_run(feat, &r) == 0 && isfinite(r.score))
+                telemetry_record(&r, (uint32_t)(esp_timer_get_time() - t0));
         }
     }
 }

@@ -3,11 +3,13 @@
     python tools/release.py model    ml/out/model.pkg --seq 2 --version ae-v2 [--delta-from old/model.pkg]
     python tools/release.py firmware firmware/esp32s3/build/secure_tinyml_ota.bin --seq 2 [--delta-from v1.bin]
     python tools/release.py node     firmware/stm32-node/build/zephyr/zephyr.signed.bin --seq 2 --class stm32-l476
+    python tools/release.py model    ml/out/model.pkg --seq 3 --candidate      (for a staged rollout)
 
 Writes into --out (default dist/artifacts), mirroring the server:
     blobs/<sha256>.bin        full payload (and the delta patch, if any), content-addressed
-    <class>/<type>.cose       COSE_Sign1(ES256) of the CBOR manifest: one file, published with one atomic rename
-Then: python tools/publish.py <user>@<pi>   (or start a staged rollout, see server/fota/app/admin.py)
+    <class>/<type>.cose       stable channel: COSE_Sign1(ES256) of the CBOR manifest, one file, one atomic rename
+    <class>/candidates/<type>-<seq>.cose   with --candidate: offered only through a staged rollout
+Then: python tools/publish.py <user>@<pi>   (and for a candidate: app.admin rollout start ..., see server/fota)
 """
 import argparse
 import hashlib
@@ -76,7 +78,8 @@ def load_key(priv_pem: bytes) -> ec.EllipticCurvePrivateKey:
 
 
 def release(kind: str, payload: bytes, seq: int, version: str, dev_class: str, priv_pem: bytes, out: Path,
-            min_fw_seq: int = 1, max_err: float = 0.02, delta_from: bytes | None = None) -> Path:
+            min_fw_seq: int = 1, max_err: float = 0.02, delta_from: bytes | None = None,
+            candidate: bool = False) -> Path:
     if not NAME.match(version) or not NAME.match(dev_class):
         raise ValueError("version/class: 1-23 chars of A-Z a-z 0-9 . _ -")
     if seq < 1:
@@ -104,7 +107,8 @@ def release(kind: str, payload: bytes, seq: int, version: str, dev_class: str, p
             delta = {1: hashlib.sha256(delta_from).digest(), 2: len(delta_from), 3: len(patch),
                      4: hashlib.sha256(patch).digest()}
     body = manifest(kind, dev_class, seq, version, payload, min_fw_seq, max_err, delta, secure_version)
-    path = out / dev_class / f"{kind}.cose"
+    path = out / dev_class / "candidates" / f"{kind}-{seq}.cose" if candidate else out / dev_class / f"{kind}.cose"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(sign1(body, load_key(priv_pem)))
     return path
 
@@ -136,13 +140,15 @@ if __name__ == "__main__":
     ap.add_argument("--min-fw-seq", type=int, default=1, help="model only: oldest firmware that can run it")
     ap.add_argument("--max-err", type=float, default=0.02, help="model only: self-test tolerance")
     ap.add_argument("--delta-from", type=Path, help="previous payload: also publish a detools patch from it")
+    ap.add_argument("--candidate", action="store_true", help="write a rollout candidate, not the stable manifest")
     ap.add_argument("--key", type=Path, default=ROOT / "keys/update_priv.pem")
     ap.add_argument("--out", type=Path, default=ROOT / "dist/artifacts")
     a = ap.parse_args()
     dev_class = a.dev_class or ("stm32-l476" if a.kind == "node" else "vibe-s3")
     try:
         path = release(a.kind, a.payload.read_bytes(), a.seq, a.version or str(a.seq), dev_class, a.key.read_bytes(),
-                       a.out, a.min_fw_seq, a.max_err, a.delta_from.read_bytes() if a.delta_from else None)
+                       a.out, a.min_fw_seq, a.max_err, a.delta_from.read_bytes() if a.delta_from else None,
+                       a.candidate)
     except (ValueError, OSError) as e:
         sys.exit(f"error: {e}")
     for k, v in describe(path.read_bytes()).items():

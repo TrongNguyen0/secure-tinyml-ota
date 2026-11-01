@@ -307,7 +307,17 @@ static int f_save(void *ctx, const store_state_t *st)
     return t ? -1 : 0;
 }
 
-static store_hal_t hal_for(fake_t *f) { return (store_hal_t){f_erase, f_write, f_read, f_load, f_save, f, SLOT_SIZE}; }
+static int f_flush(void *ctx, int slot)
+{
+    fake_t *f = ctx;
+    f->forbidden_hits += slot == f->forbidden_slot;
+    return tick(f) ? -1 : 0;  /* power can also die while the buffered tail is written */
+}
+
+static store_hal_t hal_for(fake_t *f)
+{
+    return (store_hal_t){f_erase, f_write, f_read, f_load, f_save, f, SLOT_SIZE, f_flush};
+}
 
 static int install(fake_t *f, const uint8_t *payload, uint32_t len, uint32_t seq, const char *version)
 {

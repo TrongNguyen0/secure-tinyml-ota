@@ -3,9 +3,8 @@
     python tools/publish.py pi@100.x.y.z
     python tools/publish.py pi@100.x.y.z --remote /srv/pi-server/projects/fota/artifacts
 
-Blobs go first, manifests last, so a device never sees a manifest whose blob is missing. Each manifest + signature
-is uploaded under temporary names and renamed into place; a device polling in the instant between the two renames
-gets a signature mismatch, reports "bad_signature" and simply retries at its next check.
+Blobs go first, manifests last, so a device never sees a manifest whose blob is missing. Each .cose file holds
+manifest and signature together and is uploaded under a temporary name, then renamed into place (atomic).
 """
 import argparse
 import shlex
@@ -29,22 +28,20 @@ def main() -> None:
     a = ap.parse_args()
 
     blobs = sorted((a.src / "blobs").glob("*.bin"))
-    manifests = sorted(a.src.glob("*/*.txt"))
+    manifests = sorted(a.src.glob("*/*.cose")) + sorted(a.src.glob("*/candidates/*.cose"))
     if not manifests:
         sys.exit(f"nothing to publish in {a.src} (run tools/release.py first)")
     remote = shlex.quote(a.remote)
-    classes = sorted({m.parent.name for m in manifests})
-    run("ssh", a.host, f"mkdir -p {remote}/blobs " + " ".join(f"{remote}/{shlex.quote(c)}" for c in classes))
+    dirs = sorted({str(m.parent.relative_to(a.src)).replace("\\", "/") for m in manifests})
+    run("ssh", a.host, f"mkdir -p {remote}/blobs " + " ".join(f"{remote}/{shlex.quote(d)}" for d in dirs))
     if blobs:
         run("scp", *map(str, blobs), f"{a.host}:{a.remote}/blobs/")
     for m in manifests:
-        sig = m.with_suffix(".sig")
-        dest = f"{a.remote}/{m.parent.name}/{m.stem}"
-        run("scp", str(sig), f"{a.host}:{dest}.sig.new")
-        run("scp", str(m), f"{a.host}:{dest}.txt.new")
-        q = shlex.quote(dest)
-        run("ssh", a.host, f"mv {q}.sig.new {q}.sig && mv {q}.txt.new {q}.txt")
-    print("published:", ", ".join(f"{m.parent.name}/{m.stem}" for m in manifests))
+        rel = str(m.relative_to(a.src)).replace("\\", "/")
+        run("scp", str(m), f"{a.host}:{a.remote}/{rel}.new")
+        q = shlex.quote(f"{a.remote}/{rel}")
+        run("ssh", a.host, f"mv {q}.new {q}")
+    print("published:", ", ".join(str(m.relative_to(a.src)) for m in manifests))
 
 
 if __name__ == "__main__":

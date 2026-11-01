@@ -3,7 +3,7 @@
 # Signed update files, served straight from disk. Content-addressed blobs may be cached; manifests must not be.
 handle_path /fota/artifacts/* {
 	root * /etc/caddy/projects/fota/artifacts
-	@manifest path *.txt *.sig
+	@manifest path *.cose
 	header @manifest Cache-Control "no-store"
 	file_server
 }

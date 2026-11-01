@@ -1,0 +1,36 @@
+# Secure build profile: hardware root of trust. Applied ON TOP of sdkconfig.defaults by scripts/build_secure.sh.
+#
+# !!! The FIRST BOOT of a board flashed with this profile BURNS eFuses. This is PERMANENT: !!!
+# !!!  - only images signed with keys/secure_boot_signing_key.pem will ever boot again   !!!
+# !!!  - losing that key (or keys/update_priv.pem) bricks every board that trusts it     !!!
+# !!! Use the dedicated third ESP32-S3 (docs: README "Secure profile"). Development mode  !!!
+# !!! first; switch to RELEASE only when the whole procedure has been rehearsed.           !!!
+
+# Secure Boot v2 (ESP32-S3: RSA-3072-PSS). The bootloader verifies the app at every boot; esp_ota_end() verifies
+# every OTA image before it can become bootable.
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="../../keys/secure_boot_signing_key.pem"
+
+# Flash encryption (XTS-AES): firmware, models (partitions.csv "encrypted") and NVS cannot be read off the chip.
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y
+# CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y   <- production: also disables re-flashing over UART
+
+# NVS encryption with the key derived from an eFuse HMAC key: the device identity key never leaves this chip.
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y
+CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=4
+
+# Anti-rollback: the bootloader refuses images whose secure_version is below the eFuse counter, so even a correctly
+# signed old firmware with a known vulnerability cannot be booted again. The eFuse field has 16 steps on the S3:
+# bump CONFIG_BOOTLOADER_APP_SECURE_VERSION only for security fixes (manifests carry it, core/manifest.c checks it).
+CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y
+CONFIG_BOOTLOADER_APP_SECURE_VERSION=1
+CONFIG_BOOTLOADER_APP_SEC_VER_SIZE_EFUSE_FIELD=16
+
+# The secure bootloader is larger: partition table at 0x10000 (partitions_secure.csv).
+CONFIG_PARTITION_TABLE_OFFSET=0x10000
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_secure.csv"

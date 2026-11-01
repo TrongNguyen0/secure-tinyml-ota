@@ -1,0 +1,11 @@
+# Secure profile layout: the signed, flash-encryption-capable bootloader (~44 KB) does not fit below 0x8000, so the
+# partition table moves to 0x10000 (CONFIG_PARTITION_TABLE_OFFSET). Everything from ota_0 on is unchanged.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x11000,  0x6000
+otadata,  data, ota,      0x17000,  0x2000
+phy_init, data, phy,      0x19000,  0x1000
+ota_0,    app,  ota_0,    0x20000,  0x300000
+ota_1,    app,  ota_1,    0x320000, 0x300000
+model_a,  data, 0x40,     0x620000, 0x100000, encrypted
+model_b,  data, 0x41,     0x720000, 0x100000, encrypted
+coredump, data, coredump, 0x820000, 0x10000

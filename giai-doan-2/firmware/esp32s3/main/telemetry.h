@@ -1,13 +1,15 @@
-/* Aggregates scores and reports them to the server every CONFIG_APP_TELEMETRY_INTERVAL_S; update events. */
+/* Aggregates model results and reports them every CONFIG_APP_TELEMETRY_INTERVAL_S (signed requests); update and
+ * adaptation events. */
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 
+#include "model.h"
+
 void telemetry_init(void);   /* before anything records */
 void telemetry_start(void);  /* reporting task */
-/* proc_us: time to compute features + run the model for this window (reported as an average). */
-void telemetry_record(float score, float threshold, uint32_t proc_us);
+void telemetry_record(const model_result_t *r, uint32_t proc_us);
 void telemetry_dropped(uint32_t samples);
 
 /* POST /api/v1/events. Returns 1 if the server stored it. */

@@ -19,7 +19,6 @@ static const struct {
     {"pass", offsetof(app_config_t, pass), sizeof cfg.pass},
     {"url", offsetof(app_config_t, url), sizeof cfg.url},
     {"id", offsetof(app_config_t, id), sizeof cfg.id},
-    {"token", offsetof(app_config_t, token), sizeof cfg.token},
     {"mode", offsetof(app_config_t, mode), sizeof cfg.mode},
 };
 
@@ -29,7 +28,6 @@ void config_load(void)
     strlcpy(cfg.pass, CONFIG_APP_WIFI_PASSWORD, sizeof cfg.pass);
     strlcpy(cfg.url, CONFIG_APP_SERVER_URL, sizeof cfg.url);
     strlcpy(cfg.id, CONFIG_APP_DEVICE_ID, sizeof cfg.id);
-    strlcpy(cfg.token, CONFIG_APP_DEVICE_TOKEN, sizeof cfg.token);
     strlcpy(cfg.mode, "run", sizeof cfg.mode);
     nvs_handle_t h;
     if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK)
@@ -57,8 +55,6 @@ static int valid(const char *key, const char *v)
         return n > 0 && v[n - 1] != '/' && net_url_allowed(v) && token_chars(v, ":/._-~%");
     if (!strcmp(key, "id"))
         return n > 0 && token_chars(v, "._-");
-    if (!strcmp(key, "token"))
-        return n > 0 && token_chars(v, "-_");  /* secrets.token_urlsafe alphabet */
     if (!strcmp(key, "mode"))
         return !strcmp(v, "run") || !strcmp(v, "collect");
     return 1;  /* ssid, pass: any bytes, length checked by the caller */

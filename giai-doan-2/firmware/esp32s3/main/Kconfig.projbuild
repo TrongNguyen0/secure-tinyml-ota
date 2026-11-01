@@ -22,15 +22,11 @@ menu "Secure TinyML OTA"
         string "Default device id (BLE: id=...)"
         default ""
 
-    config APP_DEVICE_TOKEN
-        string "Default device token (BLE: token=...). Leave empty for anything committed to git."
-        default ""
-
     config APP_ALLOW_HTTP
         bool "Allow plain http:// server URLs (LAN tests only)"
         default n
         help
-            Updates stay authenticated by their signatures, but the device token would travel in clear text.
+            Updates and requests stay signed, but telemetry would travel in clear text.
 
     config APP_UPDATE_INTERVAL_S
         int "Seconds between update checks"
@@ -47,6 +43,28 @@ menu "Secure TinyML OTA"
     config APP_BLE_CONFIG_WINDOW_S
         int "BLE configuration is accepted only this many seconds after boot (physical presence)"
         default 300
+
+    config APP_PIN_ENERGY_MARKER
+        int "GPIO held high during an update install, for energy measurement (-1 = off)"
+        default -1
+
+    menu "STM32 node (SMP over UART1)"
+        config APP_NODE_ENABLE
+            bool "Update an STM32 MCUboot node through this device"
+            default n
+        config APP_NODE_CLASS
+            string "Node device class (manifest class=)"
+            default "stm32-l476"
+        config APP_NODE_TX
+            int "UART1 TX -> node RX"
+            default 17
+        config APP_NODE_RX
+            int "UART1 RX <- node TX"
+            default 18
+        config APP_NODE_BAUD
+            int "Baud rate"
+            default 115200
+    endmenu
 
     menu "ADXL345 pins"
         config APP_PIN_SCLK

@@ -76,6 +76,10 @@ int store_write(store_writer_t *w, const void *buf, size_t len)
 int store_finish(store_writer_t *w)
 {
     uint8_t hash[32];
+    if (w->hal->flush && w->hal->flush(w->hal->ctx, w->slot)) {
+        mbedtls_sha256_free(&w->sha);
+        return -1;
+    }
     int rc = w->written == w->len && mbedtls_sha256_finish(&w->sha, hash) == 0 && memcmp(hash, w->expect, 32) == 0
                  ? 0 : -1;
     mbedtls_sha256_free(&w->sha);

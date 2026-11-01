@@ -5,7 +5,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-PY=${PY:-$( [ -x .venv/Scripts/python ] && echo .venv/Scripts/python || echo .venv/bin/python )}
+# .venv in this phase or one level up (shared by both phases)
+for v in .venv/Scripts/python .venv/bin/python ../.venv/Scripts/python ../.venv/bin/python; do
+    [ -x "$v" ] && PY=${PY:-$v} && break
+done
+PY=${PY:-python}
 export MSYS_NO_PATHCONV=1 TF_CPP_MIN_LOG_LEVEL=3 PYTHONWARNINGS=ignore
 QUICK=${1:-}
 step() { printf '\n== %s\n' "$*"; }

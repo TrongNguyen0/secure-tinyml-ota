@@ -41,7 +41,9 @@ def expect(name, got, want):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--pi-server", type=Path, default=ROOT.parent / "pi-server")
+    near = [d / "pi-server" for d in (ROOT.parent, ROOT.parent.parent) if (d / "pi-server").exists()]
+    ap.add_argument("--pi-server", type=Path, default=near[0] if near else ROOT / "missing-pi-server",
+                    help="local pi-server checkout (default: next to this repo, else cloned from GitHub)")
     ap.add_argument("--keep", action="store_true", help="leave containers running for manual inspection")
     a = ap.parse_args()
 

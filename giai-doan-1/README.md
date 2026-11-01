@@ -1,12 +1,12 @@
-# Secure TinyML OTA — Giai đoạn 1
+# Secure TinyML OTA — Giai đoạn 1 (Đồ án 2)
 
 **Giám sát rung động bằng TinyML trên ESP32-S3, cập nhật an toàn firmware và mô hình AI từ xa qua máy chủ Raspberry Pi 5.**
 
 | Tài liệu | Nội dung |
 |---|---|
 | **README.md** (file này) | Hệ thống chạy như thế nào, chức năng, cách dùng từng bước, kết quả kiểm thử |
-| [CHANGELOG.md](CHANGELOG.md) | Lịch sử thay đổi, quyết định, các lỗi đã phát hiện và sửa |
-| [docs/DESIGN.md](docs/DESIGN.md) | Bản thiết kế gốc: bài toán, phần cứng, 2 giai đoạn, chỉ tiêu |
+| [../CHANGELOG.md](../CHANGELOG.md) | Lịch sử thay đổi, quyết định, các lỗi đã phát hiện và sửa |
+| [../docs/DESIGN.md](../docs/DESIGN.md) | Bản thiết kế gốc: bài toán, phần cứng, 2 giai đoạn, chỉ tiêu |
 
 **Trạng thái:** toàn bộ phần mềm Giai đoạn 1 đã viết xong và **đã kiểm thử trên PC**: test C, test suy luận TFLite
 Micro, test Python, build firmware thật, test đầu-cuối với máy chủ thật. **Chưa chạy trên phần cứng thật**; các bước
@@ -131,8 +131,8 @@ checksum. `ml/collect.py` ghi thành `ml/data/<trạng thái>-s<tốc độ>-<th
 ## 4. Cấu trúc repo
 
 ```
-secure-tinyml-ota/
-├── README.md · CHANGELOG.md · docs/DESIGN.md
+giai-doan-1/
+├── README.md                    (CHANGELOG.md, docs/DESIGN.md ở thư mục cha)
 ├── requirements.txt             thư viện Python phía PC (đã khóa phiên bản)
 ├── scripts/test_all.sh          chạy toàn bộ kiểm thử
 ├── firmware/esp32s3/            dự án ESP-IDF 5.5
@@ -188,7 +188,7 @@ Demo thiết bị giả lập với máy chủ thật (sau khi triển khai mụ
 
 ### 6.1 Lắp mạch
 
-Theo [docs/DESIGN.md mục 3](docs/DESIGN.md): ESP32-S3-DevKitC-1 N16R8, ADXL345 nối SPI.
+Theo [docs/DESIGN.md mục 3](../docs/DESIGN.md): ESP32-S3-DevKitC-1 N16R8, ADXL345 nối SPI.
 
 | ADXL345 | ESP32-S3 |
 |---|---|

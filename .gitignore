@@ -1,19 +1,1 @@
-# Signing key: back it up offline, never commit it (tools/keygen.py)
-keys/
 .venv/
-.venv-install.log
-__pycache__/
-.pytest_cache/
-dist/
-ml/data/
-ml/out/
-tests/fixtures/out/
-firmware/esp32s3/build/
-firmware/esp32s3/managed_components/
-firmware/esp32s3/sdkconfig
-firmware/esp32s3/sdkconfig.old
-firmware/esp32s3/test/host/build/
-server/fota/.env
-server/fota/data/
-server/fota/artifacts/*
-!server/fota/artifacts/.gitkeep

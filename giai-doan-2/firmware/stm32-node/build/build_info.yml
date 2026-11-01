@@ -1,5 +1,0 @@
-west:
-  command: /opt/python/venv/bin/west build -b nucleo_l476rg --sysbuild stm32-node
-    -d /src/firmware/stm32-node/build -p auto -- -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE="/src/keys/mcuboot_ec256.pem"
-  topdir: /ws
-  version: 1.5.0

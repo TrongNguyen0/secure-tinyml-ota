@@ -63,6 +63,8 @@ ra sao**. Phần lỗi là tư liệu tốt cho chương "Kiểm thử" của b�
 | 13 | Test fuzz chia cho 0 khi gói bị cắt còn 32 byte | UBSan | (lỗi của test) | Sửa điều kiện |
 | 14 | Dashboard hiện đường dẫn `vibe-s3\model.cose` trên Windows | Test máy chủ | Chỉ ảnh hưởng hiển thị trên Windows | `as_posix()` |
 | 15 | `promote` ghi vào `artifacts/` đang mount chỉ đọc | Test đầu-cuối | Không promote được trên Pi | Promote chỉ đổi DB (xem trên) |
+| 17 | Board NUCLEO-L476RG không có phân vùng flash: MCUboot không cấu hình được | Build Zephyr | Không build được nút | Khai báo bố cục 64 K/448 K/448 K/32 K/32 K cho cả MCUboot và app |
+| 18 | `MCUMGR_TRANSPORT_UART` bị Kconfig **âm thầm tắt** (thiếu `UART_MCUMGR`): build vẫn thành công | Đọc cảnh báo Kconfig | Nút **không nhận được cập nhật nào** | Bật `CONFIG_UART_MCUMGR`, kiểm `.config` sau build |
 | 16 | Thống kê rollout lọc sự kiện theo **thời gian** (`ts >= created`): một lần e2e bản canary hỏng đến 4/8 thiết bị mà không tự dừng; chạy lại 3 lần đều đúng | Test đầu-cuối (chập chờn) | Đồng hồ nhảy lùi (NTP, máy ảo đồng bộ lại) làm sự kiện mới không được đếm, nên đợt hỏng không dừng | Lọc theo **id sự kiện** (tự tăng, không phụ thuộc đồng hồ); e2e in log máy chủ khi có kiểm tra thất bại |
 
 **Ghi chú về patch hỏng:** khoảng 9–18 % patch bị lật 1 byte ngẫu nhiên vẫn cho ra đúng ảnh mới, vì byte đó nằm ở

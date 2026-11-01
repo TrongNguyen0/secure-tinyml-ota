@@ -187,7 +187,7 @@ Wi-Fi/BLE.
 | BLE OTA | `core/blexfer.c`, `main/ble.c`, `tools/ble_update.py` | `test_core` blexfer; `pytest` plan |
 | Khóa thiết bị + request ký + bộ đếm | `core/reqsig.c`, `main/identity.c`, `server/fota/app/reqsig.py` | `test_core` + đối chiếu Python; `pytest`; `run_e2e` |
 | Gateway SMP cho STM32 | `core/smp.c`, `main/node.c` | `test_core` + đối chiếu thư viện `smp`; fuzz |
-| Nút STM32 (MCUboot, tự xác nhận, đo năng lượng) | `firmware/stm32-node` | build Zephyr 4.4.2 sysbuild |
+| Nút STM32 (MCUboot, tự xác nhận, đo năng lượng) | `firmware/stm32-node` | build Zephyr 4.4.2 sysbuild + `imgtool verify`; `run_e2e` kênh node |
 | Autoencoder + bộ phân loại int8 | `components/infer`, `ml/train.py` | `test_infer`: khớp Python 14/14 cửa sổ |
 | Hiệu chỉnh ngưỡng, drift | `core/adapt.c`, `main/model.c` | `test_core`: khớp numpy; drift sau 22 cửa sổ |
 | Rollout canary, tự dừng, promote | `server/fota/app/main.py`, `admin.py` | `pytest` (20 thiết bị), `run_e2e` (10 thiết bị) |
@@ -212,7 +212,8 @@ giai-doan-2/
 │   ├── components/detools/   detools 0.53.0 + heatshrink (BSD-2 / ISC, nguyên bản)
 │   ├── components/adxl345/
 │   └── test/host/            test_core.c, test_infer.cc, run.sh, Dockerfile
-├── firmware/stm32-node/          Zephyr app: src/main.c, prj.conf, sysbuild.conf, VERSION, boards/, west.yml, build.sh
+├── firmware/stm32-node/          Zephyr app: src/main.c, prj.conf, sysbuild.conf (+ sysbuild/mcuboot.overlay), VERSION,
+│                                 boards/ (UART, I2C, phân vùng flash), west.yml, build.sh
 ├── ml/                           features, synth, collect, package (v2), train (AE + bộ phân loại)
 ├── tools/                        keygen, release (COSE, delta, candidate, node), publish, cose, delta, provision,
 │                                 ble_update, device_sim, energy
@@ -392,13 +393,14 @@ Header 8 byte (v1) + CBOR. Khung serial dùng base64, CRC-16/XMODEM, dòng ≤ 1
 
 | Bộ test | Kết quả |
 |---|---|
-| `test_core` (C, ASan + UBSan) | **67 324 kiểm tra, 0 lỗi**: CBOR; 32 manifest COSE; luật; 21 gói v2; cắt điện ở mọi thao tác; delta 2 cặp + 400 patch hỏng; BLE transfer; chữ ký request + bộ đếm; SMP; hiệu chỉnh khớp numpy; drift; **fuzz 220 000 đầu vào** |
+| `test_core` (C, ASan + UBSan) | **67 328 kiểm tra, 0 lỗi**: CBOR; 32 manifest COSE; luật; 21 gói v2; cắt điện ở mọi thao tác; delta 2 cặp + 400 patch hỏng; BLE transfer; chữ ký request + bộ đếm; SMP; hiệu chỉnh khớp numpy; drift; **fuzz 220 000 đầu vào** |
 | Đối chiếu chéo | chữ ký do C tạo được `reqsig.py` (máy chủ) xác nhận và không dùng lại được với counter/đường dẫn khác; khung SMP do C tạo được thư viện `smp` giải mã |
 | `test_infer` (TFLite Micro, ASan) | **39 kiểm tra, 0 lỗi**: self-test 2 mô hình; điểm số khớp Python ≤ 9.3×10⁻⁴; lớp khớp 14/14; arena **3 248 + 1 824 byte**; mô hình **19 784 + 10 656 byte** |
 | `pytest` | **14** (ml, tools) + **5** (máy chủ) |
 | Firmware thường | **1.31 MB**, vùng 3 MB còn trống 56 % |
 | Firmware bảo mật | bootloader đã ký 0xc000 (còn trống 25 %), app **1.38 MB đã ký RSA**, `espsecure verify_signature` OK |
-| `run_e2e` | **27/27**: request ký/phát lại, delta (**563 byte thay vì 34 784, 1.6 %**), 5 tấn công, secure_version, canary hỏng tự dừng (2/8 thiết bị), rollout theo nhóm + promote, dashboard |
+| `run_e2e` | **28/28**: request ký/phát lại, delta (**563 byte thay vì 34 784, 1.6 %**), 5 tấn công, secure_version, canary hỏng tự dừng (2/8 thiết bị), rollout theo nhóm + promote, kênh node với ảnh STM32 thật, dashboard |
+| Nút STM32 (Zephyr 4.4.2, sysbuild) | MCUboot **30.8 KB**; app **46.8 KB** (10 % slot 448 KB), RAM 16 KB; SMP qua UART bật; `imgtool verify`: *Image was correctly validated*, phiên bản `0.0.0+1` |
 | Mô hình (dữ liệu giả lập) | AE: F1 = 1.0, AUC = 1.0; bộ phân loại (phân tầng): 100 % trên 992 cửa sổ lỗi |
 
 ---

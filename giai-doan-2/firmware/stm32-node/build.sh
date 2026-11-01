@@ -21,4 +21,8 @@ if [ ! -f /src/keys/mcuboot_ec256.pem ]; then
 fi
 west build -b nucleo_l476rg --sysbuild stm32-node -d /src/firmware/stm32-node/build -p auto -- \
     -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"/src/keys/mcuboot_ec256.pem\"
-ls -l /src/firmware/stm32-node/build/stm32-node/zephyr/zephyr.signed.bin /src/firmware/stm32-node/build/merged.hex
+B=/src/firmware/stm32-node/build
+# one file for the first flash over ST-Link (sysbuild only merges automatically on some vendors)
+python3 zephyr/scripts/build/mergehex.py -o $B/merged.hex $B/mcuboot/zephyr/zephyr.hex     $B/stm32-node/zephyr/zephyr.signed.hex
+ls -l $B/stm32-node/zephyr/zephyr.signed.bin $B/merged.hex
+python3 bootloader/mcuboot/scripts/imgtool.py verify -k /src/keys/mcuboot_ec256.pem $B/stm32-node/zephyr/zephyr.signed.bin

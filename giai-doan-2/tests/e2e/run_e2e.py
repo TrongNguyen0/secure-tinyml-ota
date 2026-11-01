@@ -170,6 +170,14 @@ def main():
         sh(*admin, "rollout", "promote", str(rid), cwd=pi)
         expect("after promote everyone gets seq5", {d.check_model()[0] for d in fleet}, {"ok"})
 
+        # 6. STM32 node channel: the real MCUboot image signed by imgtool, offered to the gateway device.
+        node_bin = ROOT / "firmware/stm32-node/build/stm32-node/zephyr/zephyr.signed.bin"
+        if node_bin.exists():
+            release("node", node_bin.read_bytes(), 1, "node-1", "stm32-l476", priv, art)
+            state, m = dev.manifest("node")
+            expect("node manifest for the gateway", (state, m[2], m[3], m[6] == node_bin.stat().st_size),
+                   ("ok", 3, "stm32-l476", True))
+
         # Telemetry with fault types, dashboard.
         expect("telemetry", dev.telemetry(anomalies=3, score_max=3.2,
                                           faults={"imbalance": 2, "loose": 0, "unknown": 1}), 200)

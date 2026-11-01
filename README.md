@@ -33,11 +33,12 @@ STM32 (`--node`) tải thêm image Zephyr (~7.6 GB).
 
 | | Giai đoạn 1 | Giai đoạn 2 |
 |---|---|---|
-| Test C (ASan/UBSan) | 1 662 kiểm tra, 0 lỗi | 67 324 kiểm tra, 0 lỗi (gồm fuzz 220 000 đầu vào) |
+| Test C (ASan/UBSan) | 1 662 kiểm tra, 0 lỗi | 67 328 kiểm tra, 0 lỗi (gồm fuzz 220 000 đầu vào) |
 | Test suy luận (TFLite Micro thật) | 36 / 36 | 39 / 39 |
 | pytest | 16 | 19 |
-| Đầu-cuối (Caddy + fota thật) | 22 / 22 | 27 / 27 |
+| Đầu-cuối (Caddy + fota thật) | 22 / 22 | 28 / 28 |
 | Firmware ESP32-S3 | 1.35 MB | 1.31 MB; bản bảo mật 1.38 MB, đã ký và kiểm chữ ký |
+| Nút STM32 (Zephyr + MCUboot) | — | app 46.8 KB, MCUboot 30.8 KB, chữ ký imgtool hợp lệ |
 
 Tất cả chạy trên PC. **Chưa chạy trên phần cứng thật**; bước đó được hướng dẫn trong README của từng giai đoạn.
 

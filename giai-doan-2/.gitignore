@@ -18,3 +18,4 @@ server/fota/data/
 server/fota/artifacts/*
 !server/fota/artifacts/.gitkeep
 firmware/esp32s3/build-secure/
+firmware/stm32-node/build/

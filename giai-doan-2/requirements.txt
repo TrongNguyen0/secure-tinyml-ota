@@ -1,0 +1,11 @@
+# PC side: training, release tooling, tests. python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
+tensorflow==2.20.0
+numpy==2.5.4
+cryptography==50.0.2
+fastapi==0.162.0
+uvicorn==0.54.0
+httpx==0.28.1
+pytest==9.2.0
+pyserial==3.5
+bleak==3.0.2
+esptool==5.5.0

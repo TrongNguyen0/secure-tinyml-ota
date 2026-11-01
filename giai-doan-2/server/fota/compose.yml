@@ -1,0 +1,27 @@
+services:
+  fota:
+    build: .
+    restart: unless-stopped
+    user: "${FOTA_UID:-1000}:${FOTA_UID:-1000}"   # owner of ./data on the Pi
+    env_file:
+      - path: .env        # FOTA_ADMIN_PASSWORD=...  (dashboard is disabled without it)
+        required: false
+    environment:
+      LOG_BODY: "1"
+      LOG_BODY_MAX: "1024"
+      FOTA_DB: /data/fota.db
+      FOTA_ARTIFACTS: /artifacts
+    volumes:
+      - ./data:/data
+      - ./artifacts:/artifacts:ro   # read-only: the app cannot alter what devices download
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    networks: [edge]
+    # No `ports:`: public traffic arrives through pi-server's tunnel and Caddy.
+
+networks:
+  edge:
+    external: true

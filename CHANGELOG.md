@@ -5,6 +5,31 @@ ra sao**. Phần lỗi là tư liệu tốt cho chương "Kiểm thử" của b�
 
 ---
 
+## 2026-11-01 — Giai đoạn 1: kiểm thử đầu-cuối, đo đạc, tài liệu
+
+### Thêm
+
+- **Thiết bị giả lập** (`tools/device_sim.py`): chạy đúng giao thức cập nhật của firmware bằng Python, dùng để demo
+  và kiểm thử khi chưa có phần cứng.
+- **Test đầu-cuối** (`tests/e2e/run_e2e.py`): Caddy của pi-server + máy chủ fota thật trong Docker (chỉ mở
+  `127.0.0.1`), khóa ký dùng một lần, ảnh firmware ESP-IDF thật; 22 kiểm tra gồm 8 kịch bản cập nhật/tấn công.
+- **Test Python** (`tests/python`): đặc trưng, gói mô hình, bộ đọc khung serial, ký/phát hành, chặn sai phiên bản
+  firmware, chia dữ liệu theo phiên, ROC-AUC.
+- **`scripts/test_all.sh`**: chạy toàn bộ kiểm thử bằng một lệnh (~1.5 phút khi đã có cache).
+- **Đo thời gian xử lý mỗi cửa sổ** (đặc trưng + suy luận) trên thiết bị, gửi trong telemetry (`proc_us`), hiển thị
+  trên dashboard; log khởi động in dung lượng arena. Phục vụ chỉ tiêu "độ trễ suy luận" của báo cáo.
+- `requirements.txt` khóa phiên bản; thêm `esptool` để nạp firmware từ Windows.
+- **README.md**: hệ thống chạy như thế nào, chức năng, cách dùng từng bước, giao thức, bảo mật, kết quả, cách đo.
+
+### Lỗi phát hiện và đã sửa
+
+| # | Lỗi | Phát hiện bởi | Hậu quả nếu không sửa | Cách sửa |
+|---|---|---|---|---|
+| 8 | ROC-AUC tính sai khi có **điểm số bằng nhau** (cho 0.75 thay vì 0.5) | Test Python | AUC trong báo cáo sai; mô hình int8 hay cho điểm trùng nhau | Dùng hạng trung bình cho các giá trị trùng |
+| 9 | Bộ giả lập dùng giới hạn 1 MB cho cả firmware (vùng thật là 3 MB) | Test đầu-cuối | Kết quả test sai | Giới hạn riêng theo `partitions.csv` |
+
+---
+
 ## 2026-11-01 — Giai đoạn 1: dựng toàn bộ hệ thống
 
 ### Thêm

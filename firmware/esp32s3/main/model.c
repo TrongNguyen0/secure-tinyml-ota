@@ -102,8 +102,8 @@ bool model_init(void)
         if (infer_selftest(&cur.pkg, 0.05f, &worst) == 0) {
             cur.slot = s;
             cur.loaded = true;
-            ESP_LOGI(TAG, "model seq %lu (%s) from slot %d, self-test err %.4f", (unsigned long)s.seq, s.version,
-                     s.slot, worst);
+            ESP_LOGI(TAG, "model seq %lu (%s) from slot %d, self-test err %.4f, arena %u bytes", (unsigned long)s.seq,
+                     s.version, s.slot, worst, (unsigned)infer_arena_used());
             return true;
         }
         infer_unload();  /* the interpreter reads the model while being destroyed: before unmapping it */

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 TELEMETRY = {"uptime_s": 10, "fw_seq": 1, "model_seq": 2, "model_version": "ae-v2", "windows": 60,
              "anomalies": 3, "score_avg": 0.4, "score_max": 2.5, "threshold": 1.2, "rssi": -60, "heap": 150000,
-             "dropped": 0}
+             "dropped": 0, "proc_us": 5300}
 
 
 @pytest.fixture
@@ -75,7 +75,7 @@ def test_dashboard_requires_admin_and_escapes(env):
     assert client.get("/", headers=basic("admin", "nope")).status_code == 401
     r = client.get("/", headers=basic("admin", "s3cret"))
     assert r.status_code == 200
-    assert "dev01" in r.text and "ae-v2" in r.text and "<polyline" in r.text
+    assert "dev01" in r.text and "ae-v2" in r.text and "<polyline" in r.text and "5.3 ms" in r.text
     assert "<script>x" not in r.text and "&lt;script&gt;" in r.text
     devs = client.get("/api/v1/devices", headers=basic("admin", "s3cret")).json()
     assert devs[0]["id"] == "dev01" and devs[0]["token_sha256"] is None and devs[0]["model_seq"] == 2

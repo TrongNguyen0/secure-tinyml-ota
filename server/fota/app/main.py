@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE TABLE IF NOT EXISTS telemetry (
     id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, ts REAL NOT NULL, uptime_s INTEGER, fw_seq INTEGER,
     model_seq INTEGER, windows INTEGER, anomalies INTEGER, score_avg REAL, score_max REAL, threshold REAL,
-    rssi INTEGER, heap INTEGER, dropped INTEGER);
+    rssi INTEGER, heap INTEGER, dropped INTEGER, proc_us INTEGER);
 CREATE INDEX IF NOT EXISTS telemetry_dev_ts ON telemetry(device_id, ts);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, ts REAL NOT NULL, kind TEXT, seq INTEGER, result TEXT,
@@ -50,6 +50,8 @@ def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with db() as con:
         con.executescript(SCHEMA)
+        if "proc_us" not in {r[1] for r in con.execute("PRAGMA table_info(telemetry)")}:
+            con.execute("ALTER TABLE telemetry ADD COLUMN proc_us INTEGER")  # databases from before proc_us
         con.execute("DELETE FROM telemetry WHERE ts < ?", (time.time() - RETENTION_DAYS * 86400,))
 
 
@@ -119,6 +121,7 @@ class Telemetry(BaseModel):
     rssi: int = Field(ge=-127, le=0)
     heap: int = Field(ge=0)
     dropped: int = Field(ge=0)
+    proc_us: int = Field(0, ge=0)  # average features + inference time per window
 
 
 class Event(BaseModel):
@@ -139,9 +142,9 @@ def telemetry(t: Telemetry, dev: str = Depends(device)):
     now = time.time()
     with db() as con:
         con.execute("INSERT INTO telemetry (device_id, ts, uptime_s, fw_seq, model_seq, windows, anomalies, "
-                    "score_avg, score_max, threshold, rssi, heap, dropped) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "score_avg, score_max, threshold, rssi, heap, dropped, proc_us) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (dev, now, t.uptime_s, t.fw_seq, t.model_seq, t.windows, t.anomalies, t.score_avg,
-                     t.score_max, t.threshold, t.rssi, t.heap, t.dropped))
+                     t.score_max, t.threshold, t.rssi, t.heap, t.dropped, t.proc_us))
         con.execute("UPDATE devices SET last_seen=?, fw_seq=?, model_seq=?, model_version=? WHERE id=?",
                     (now, t.fw_seq, t.model_seq, t.model_version, dev))
     return {"ok": True}
@@ -205,7 +208,8 @@ def dashboard():
             pts = con.execute("SELECT score_max, threshold FROM telemetry WHERE device_id=? "
                               "ORDER BY ts DESC LIMIT 360", (d["id"],)).fetchall()[::-1]
             hour = con.execute("SELECT COALESCE(SUM(anomalies),0), COALESCE(SUM(windows),0), "
-                               "COALESCE(SUM(dropped),0) FROM telemetry WHERE device_id=? AND ts>?",
+                               "COALESCE(SUM(dropped),0), AVG(NULLIF(proc_us,0)) FROM telemetry "
+                               "WHERE device_id=? AND ts>?",
                                (d["id"], time.time() - 3600)).fetchone()
             last = con.execute("SELECT rssi, heap FROM telemetry WHERE device_id=? ORDER BY ts DESC LIMIT 1",
                                (d["id"],)).fetchone()
@@ -213,6 +217,7 @@ def dashboard():
                 f"<tr><td>{e(d['id'])}{' (revoked)' if d['revoked'] else ''}</td><td>{ago(d['last_seen'])}</td>"
                 f"<td>{d['fw_seq'] or '-'}</td><td>{d['model_seq'] or '-'} {e(d['model_version'] or '')}</td>"
                 f"<td>{hour[0]} / {hour[1]}</td><td>{hour[2]}</td>"
+                f"<td>{f'{hour[3] / 1000:.1f} ms' if hour[3] else '-'}</td>"
                 f"<td>{last['rssi'] if last else '-'} dBm</td><td>{last['heap'] if last else '-'}</td>"
                 f"<td>{sparkline([(p[0], p[1]) for p in pts])}</td></tr>")
         evs = con.execute("SELECT * FROM events ORDER BY ts DESC LIMIT 50").fetchall()
@@ -234,8 +239,8 @@ th,td{{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-ali
 @media (prefers-color-scheme:dark){{body{{background:#111;color:#ddd}} th,td{{border-color:#333}}}}
 </style></head><body>
 <h1>Devices</h1><div class="scroll"><table><tr><th>id</th><th>last seen</th><th>fw</th><th>model</th>
-<th>anomalies/windows (1h)</th><th>dropped (1h)</th><th>rssi</th><th>heap</th><th>score (last 360)</th></tr>
-{''.join(rows) or '<tr><td colspan=9 class=muted>no devices: python -m app.admin add &lt;id&gt;</td></tr>'}
+<th>anomalies/windows (1h)</th><th>dropped (1h)</th><th>proc/window</th><th>rssi</th><th>heap</th><th>score (last 360)</th></tr>
+{''.join(rows) or '<tr><td colspan=10 class=muted>no devices: python -m app.admin add &lt;id&gt;</td></tr>'}
 </table></div>
 <h1>Published</h1><div class="scroll"><table><tr><th>class</th><th>type</th><th>seq</th><th>version</th><th>bytes</th>
 <th>signature</th></tr>{pub_rows or '<tr><td colspan=6 class=muted>nothing published</td></tr>'}</table></div>

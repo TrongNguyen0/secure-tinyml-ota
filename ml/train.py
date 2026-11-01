@@ -92,10 +92,10 @@ def int8_scores(tflite: bytes, xn: np.ndarray) -> np.ndarray:
 
 
 def auc(y: np.ndarray, s: np.ndarray) -> float:
-    """ROC-AUC via the rank statistic (no sklearn)."""
-    order = np.argsort(s)
-    ranks = np.empty(len(s))
-    ranks[order] = np.arange(1, len(s) + 1)
+    """ROC-AUC via the rank statistic (no sklearn). Tied scores share their average rank (int8 models tie often)."""
+    _, inv, counts = np.unique(s, return_inverse=True, return_counts=True)
+    end = np.cumsum(counts)
+    ranks = ((end - counts + 1 + end) / 2)[inv]
     pos, neg = y.sum(), len(y) - y.sum()
     return float((ranks[y == 1].sum() - pos * (pos + 1) / 2) / (pos * neg)) if pos and neg else float("nan")
 

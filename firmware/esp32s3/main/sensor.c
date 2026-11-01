@@ -6,6 +6,7 @@
 #include "adxl345.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "vibe_features.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -83,10 +84,11 @@ static void dsp_task(void *arg)
                 memcpy(win[a], ring[a] + head, (FEAT_N - head) * sizeof(float));
                 memcpy(win[a] + FEAT_N - head, ring[a], head * sizeof(float));
             }
+            int64_t t0 = esp_timer_get_time();
             features_compute(win, feat);
             float score, threshold;
             if (model_score(feat, &score, &threshold) == 0 && isfinite(score))
-                telemetry_record(score, threshold);
+                telemetry_record(score, threshold, (uint32_t)(esp_timer_get_time() - t0));
         }
     }
 }

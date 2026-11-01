@@ -17,15 +17,17 @@ static const char *TAG = "telemetry";
 static SemaphoreHandle_t mu;
 static struct {
     uint32_t windows, anomalies, dropped;
+    uint64_t proc_us;
     double sum;
     float max, last, threshold;
 } acc;
 static char last_update[48] = "none";
 
-void telemetry_record(float score, float threshold)
+void telemetry_record(float score, float threshold, uint32_t proc_us)
 {
     xSemaphoreTake(mu, portMAX_DELAY);
     acc.windows++;
+    acc.proc_us += proc_us;
     acc.anomalies += score > threshold;
     acc.sum += score;
     if (score > acc.max)
@@ -82,6 +84,7 @@ static void task(void *arg)
         xSemaphoreTake(mu, portMAX_DELAY);
         typeof(acc) snap = acc;
         acc.windows = acc.anomalies = acc.dropped = 0;
+        acc.proc_us = 0;
         acc.sum = 0;
         acc.max = 0;
         xSemaphoreGive(mu);
@@ -90,15 +93,16 @@ static void task(void *arg)
         char ver[24];
         float thr;
         model_info(&seq, ver, sizeof ver, &thr);
-        char json[320];
+        char json[352];
         snprintf(json, sizeof json,
                  "{\"uptime_s\":%llu,\"fw_seq\":%lu,\"model_seq\":%lu,\"model_version\":\"%s\",\"windows\":%lu,"
                  "\"anomalies\":%lu,\"score_avg\":%.5f,\"score_max\":%.5f,\"threshold\":%.5f,\"rssi\":%d,"
-                 "\"heap\":%lu,\"dropped\":%lu}",
+                 "\"heap\":%lu,\"dropped\":%lu,\"proc_us\":%lu}",
                  esp_timer_get_time() / 1000000, (unsigned long)app_fw_seq(), (unsigned long)seq, ver,
                  (unsigned long)snap.windows, (unsigned long)snap.anomalies,
                  snap.windows ? snap.sum / snap.windows : 0.0, snap.max, thr, net_rssi(),
-                 (unsigned long)esp_get_free_heap_size(), (unsigned long)snap.dropped);
+                 (unsigned long)esp_get_free_heap_size(), (unsigned long)snap.dropped,
+                 (unsigned long)(snap.windows ? snap.proc_us / snap.windows : 0));
         int status = net_post_json("/api/v1/telemetry", json);
         if (status != 200)
             ESP_LOGW(TAG, "telemetry -> %d", status);

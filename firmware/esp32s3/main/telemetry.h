@@ -6,7 +6,8 @@
 
 void telemetry_init(void);   /* before anything records */
 void telemetry_start(void);  /* reporting task */
-void telemetry_record(float score, float threshold);
+/* proc_us: time to compute features + run the model for this window (reported as an average). */
+void telemetry_record(float score, float threshold, uint32_t proc_us);
 void telemetry_dropped(uint32_t samples);
 
 /* POST /api/v1/events. Returns 1 if the server stored it. */

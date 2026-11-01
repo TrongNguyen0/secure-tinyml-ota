@@ -5,6 +5,72 @@ ra sao**. Phần lỗi là tư liệu tốt cho chương "Kiểm thử" của b�
 
 ---
 
+## 2026-11-01 — Giai đoạn 2 (Đồ án tốt nghiệp)
+
+### Tổ chức
+
+- Repo tách thành `giai-doan-1/` (Đồ án 2, giữ nguyên, tự chạy độc lập) và `giai-doan-2/` (bắt đầu từ bản sao của
+  GĐ1 rồi mở rộng). CHANGELOG và thiết kế dùng chung ở thư mục gốc. Lịch sử git được giữ nguyên.
+
+### Thêm
+
+- **Manifest v2: CBOR + COSE_Sign1 (ES256)**, khóa số nguyên kiểu IETF SUIT, manifest và chữ ký nằm trong **một file
+  `.cose`** nên đổi tên là nguyên tử (hết trường hợp lệch cặp `.txt`/`.sig` của GĐ1). Thêm trường delta,
+  `secure_version` và loại `node` (STM32). Bộ đọc/ghi CBOR tối giản (`core/cbor.c`) có kiểm biên, giới hạn độ sâu,
+  từ chối độ dài vô định.
+- **Định danh thiết bị:** khóa ECDSA P-256 sinh trên chip (NVS, mã hóa bằng HMAC eFuse ở cấu hình bảo mật). Mọi request
+  được ký (`X-Device-Id/X-Counter/X-Signature`); bộ đếm đặt trước 256 giá trị để không ghi flash mỗi request mà vẫn
+  không lặp sau khi khởi động lại. Máy chủ tăng `last_counter` nguyên tử, nên request phát lại luôn bị từ chối. Bỏ
+  token của GĐ1.
+- **Cập nhật delta** bằng detools 0.53.0 (bsdiff + heatshrink, áp dụng dạng streaming): patch còn 1.6–1.8 % kích thước.
+  Kiểm cả hash của patch lẫn hash của ảnh kết quả. Bản gốc phải khớp SHA-256 của bản đang chạy, nếu không thì tải bản
+  đầy đủ.
+- **Đường cài đặt chung** (`main/install.c`) cho firmware và mô hình, full hoặc delta, từ Wi-Fi hoặc BLE.
+- **BLE OTA**: dịch vụ GATT (ctrl/data/status), bộ nhận `core/blexfer.c` kiểm manifest trước byte payload đầu tiên,
+  offset phải liên tục; công cụ `tools/ble_update.py` đo thời gian và tốc độ.
+- **Rollout canary**: kênh stable + candidate; chọn thiết bị theo hash xác định (theo % và nhóm), tự dừng khi tỉ lệ
+  thất bại vượt ngưỡng, widen, promote. App chỉ đọc `artifacts/`.
+- **Bộ phân loại kiểu lỗi** (int8, gói mô hình v2 chứa 2 mô hình + nhãn + lớp kỳ vọng của mẫu golden), **hiệu chỉnh
+  ngưỡng tại chỗ** (`cmd=calibrate`), **phát hiện drift** (Page-Hinkley); sự kiện `calibration`/`drift` lên máy chủ.
+- **Nút STM32** (`firmware/stm32-node`): Zephyr v4.4.2 + MCUboot (sysbuild, ECDSA P-256), SMP qua UART, tự kiểm tra
+  rồi mới tự xác nhận ảnh. ESP32-S3 làm gateway (`main/node.c`, `core/smp.c`).
+- **Đo năng lượng**: STM32 đọc INA219 ~500 Hz + chân đánh dấu từ ESP32; `tools/energy.py` tính mJ cho từng lần cập nhật.
+- **Cấu hình bảo mật** (`sdkconfig.secure`): Secure Boot v2 (RSA-3072), Flash Encryption (vùng mô hình `encrypted`),
+  NVS encryption (HMAC eFuse), anti-rollback eFuse; `scripts/build_secure.sh` build và kiểm chữ ký.
+- **Kiểm thử**: fuzz 220 000 đầu vào biến đổi; đối chiếu chéo C ↔ Python (chữ ký request với `reqsig.py` của máy
+  chủ, khung SMP với thư viện `smp`); e2e có đội 10 thiết bị giả lập và rollout; **CI GitHub Actions** cho cả 2 giai đoạn.
+- Tài liệu: `giai-doan-2/README.md`, `giai-doan-2/docs/SECURITY-EVAL.md` (18 kiểu tấn công), README tổng.
+
+### Quyết định thiết kế
+
+| Vấn đề | Quyết định | Lý do |
+|---|---|---|
+| Bộ phân loại học cả lớp "normal" | **Phân tầng**: autoencoder quyết định bất thường, bộ phân loại chỉ chọn kiểu lỗi, độ tin cậy thấp thì `unknown` | Xem lỗi 10 |
+| Flash Encryption yêu cầu ghi căn 16 byte | HAL của kho mô hình gom dữ liệu thành khối 16 byte, kho có thêm bước `flush` trước khi kiểm hash | Dữ liệu từ HTTP/BLE đến với kích thước bất kỳ; `flush` cũng được đưa vào bài test cắt điện |
+| Xóa 1.3 MB trước khi ghi firmware | `OTA_WITH_SEQUENTIAL_WRITES` (xóa dần) | Xóa một lần chặn luồng BLE nhiều giây, rớt kết nối |
+| Bootloader bảo mật 44 KB > 0x8000 | Bảng phân vùng riêng ở 0x10000 (`partitions_secure.csv`) | Phát hiện khi build cấu hình bảo mật |
+| Promote rollout | Chỉ đổi trạng thái trong DB; stable = bản mới nhất giữa file stable và rollout đã promote | Giữ thuộc tính "app không ghi `artifacts/`" (mount chỉ đọc) |
+| detools không có bản dựng cho Windows | Tạo patch trong Docker (`tools/delta.py` tự gọi) | Không bắt người dùng cài MSVC |
+| ESP32-S3 không có khối ECDSA phần cứng | Khóa thiết bị ECDSA bằng phần mềm, bảo vệ lúc lưu bằng NVS encryption (HMAC eFuse) | Khối DS của S3 chỉ hỗ trợ RSA, chậm và quy trình nạp phức tạp hơn; vẫn đạt "khóa không rời chip" |
+
+### Lỗi phát hiện và đã sửa
+
+| # | Lỗi | Phát hiện bởi | Hậu quả nếu không sửa | Cách sửa |
+|---|---|---|---|---|
+| 10 | Bộ phân loại 3 lớp (có "normal") nhầm **238/496** cửa sổ "loose" thành "normal" dù autoencoder bắt 100 %; thêm trọng số lớp còn tệ hơn (88 %) | Ma trận nhầm lẫn khi huấn luyện | Báo sai loại lỗi, che mất lỗi thật | Phân tầng (xem trên): độ chính xác 100 % trên 992 cửa sổ lỗi |
+| 11 | `smp_rsp_upload` tính `len - 8` trước khi kiểm `len < 8` | Rà soát code | Phép tính con trỏ không xác định với phản hồi quá ngắn | Kiểm độ dài trước |
+| 12 | Bộ ghép dòng SMP nhầm "chưa đủ dữ liệu" với "rác base64" | Rà soát code | Treo chờ mãi với dữ liệu hỏng | Viết lại: rác thì bỏ, thiếu thì chờ |
+| 13 | Test fuzz chia cho 0 khi gói bị cắt còn 32 byte | UBSan | (lỗi của test) | Sửa điều kiện |
+| 14 | Dashboard hiện đường dẫn `vibe-s3\model.cose` trên Windows | Test máy chủ | Chỉ ảnh hưởng hiển thị trên Windows | `as_posix()` |
+| 15 | `promote` ghi vào `artifacts/` đang mount chỉ đọc | Test đầu-cuối | Không promote được trên Pi | Promote chỉ đổi DB (xem trên) |
+| 16 | Thống kê rollout lọc sự kiện theo **thời gian** (`ts >= created`): một lần e2e bản canary hỏng đến 4/8 thiết bị mà không tự dừng; chạy lại 3 lần đều đúng | Test đầu-cuối (chập chờn) | Đồng hồ nhảy lùi (NTP, máy ảo đồng bộ lại) làm sự kiện mới không được đếm, nên đợt hỏng không dừng | Lọc theo **id sự kiện** (tự tăng, không phụ thuộc đồng hồ); e2e in log máy chủ khi có kiểm tra thất bại |
+
+**Ghi chú về patch hỏng:** khoảng 9–18 % patch bị lật 1 byte ngẫu nhiên vẫn cho ra đúng ảnh mới, vì byte đó nằm ở
+vùng không mang thông tin (đệm cuối luồng nén). Điều này vô hại: thiết bị kiểm hash của patch và của ảnh kết quả, và
+không trường hợp nào gây crash.
+
+---
+
 ## 2026-11-01 — Giai đoạn 1: kiểm thử đầu-cuối, đo đạc, tài liệu
 
 ### Thêm

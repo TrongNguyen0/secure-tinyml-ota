@@ -9,3 +9,6 @@ pytest==9.2.0
 pyserial==3.5
 bleak==3.0.2
 esptool==5.5.0
+cbor2==5.9.0
+smp==4.1.0
+# detools==0.53.0  (delta patches; no Windows wheels: tools/delta.py uses Docker instead. pip install it on Linux.)

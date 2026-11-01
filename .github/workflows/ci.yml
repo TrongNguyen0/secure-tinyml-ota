@@ -1,0 +1,56 @@
+# Both phases, every push. Signing keys never come near CI: tests generate throw-away keys, and release signing
+# stays on the team's offline machine (keys/ is git-ignored).
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  phase:
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [giai-doan-1, giai-doan-2]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ matrix.phase }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python dependencies
+        run: |
+          pip install -r requirements.txt
+          if [ "${{ matrix.phase }}" = giai-doan-2 ]; then pip install detools==0.53.0; fi
+      - name: Train on synthetic data
+        run: |
+          python ml/synth.py --out ml/data
+          python ml/train.py --data ml/data --out ml/out --epochs 40
+      - name: Firmware build (ESP-IDF v5.5.6)
+        run: docker run --rm -v "$PWD:/project" -w /project/firmware/esp32s3 espressif/idf:v5.5.6 idf.py build
+      - name: Fixtures and Python tests
+        run: |
+          python tests/fixtures/make_fixtures.py
+          python -m pytest -q tests/python server/fota/tests
+      - name: C host tests (ASan/UBSan, power-cut injection, TFLite Micro)
+        run: |
+          docker build -t host firmware/esp32s3/test/host
+          docker run --rm -v "$PWD:/src" -w /src host bash firmware/esp32s3/test/host/run.sh
+      - name: Secure profile build and signature check
+        if: matrix.phase == 'giai-doan-2'
+        run: bash scripts/build_secure.sh  # signing key generated in the runner, thrown away with it
+      - name: End-to-end (pi-server Caddy + fota + simulated devices)
+        run: python tests/e2e/run_e2e.py
+
+  stm32-node:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zephyr v4.4.2 + MCUboot (sysbuild), nucleo_l476rg
+        run: |
+          docker run --rm -v "$PWD/giai-doan-2:/src" zephyrprojectrtos/ci:v0.29.4 \
+            bash /src/firmware/stm32-node/build.sh

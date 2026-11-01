@@ -191,7 +191,7 @@ static const struct ble_gatt_svc_def services[] = {
         .characteristics = (struct ble_gatt_chr_def[]){
             {.uuid = &ota_ctrl_uuid.u, .access_cb = access, .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC},
             {.uuid = &ota_data_uuid.u, .access_cb = access,
-             .flags = BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC},
+             .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC},
             {.uuid = &ota_stat_uuid.u, .access_cb = access, .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
              .val_handle = &ota_stat_handle},
             {0},

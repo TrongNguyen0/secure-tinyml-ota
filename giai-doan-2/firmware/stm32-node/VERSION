@@ -1,0 +1,7 @@
+# The node's update sequence number is VERSION_TWEAK: MCUboot's image version becomes 0.0.0+<seq>
+# (tools/release.py node --seq <seq> checks it). Bump it for every node release.
+VERSION_MAJOR = 0
+VERSION_MINOR = 0
+PATCHLEVEL = 0
+VERSION_TWEAK = 1
+EXTRAVERSION =

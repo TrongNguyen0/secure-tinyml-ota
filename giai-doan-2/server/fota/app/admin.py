@@ -73,10 +73,11 @@ def main(argv=None):
                 sys.exit("percent 1..100, halt-at in (0, 1], min >= 1")
             con.execute("UPDATE rollouts SET status='superseded' WHERE type=? AND dev_class=? AND status='active'",
                         (a.type, path.parent.parent.name))
+            after = con.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0]
             cur = con.execute("INSERT INTO rollouts (type, dev_class, file, seq, version, percent, grp, halt_ratio, "
-                              "min_samples, status, created) VALUES (?,?,?,?,?,?,?,?,?,'active',?)",
+                              "min_samples, status, created, after_event) VALUES (?,?,?,?,?,?,?,?,?,'active',?,?)",
                               (a.type, path.parent.parent.name, path.name, m[4], m.get(5), a.percent, a.group,
-                               a.halt_at, a.min, time.time()))
+                               a.halt_at, a.min, time.time(), after))
             print(f"rollout {cur.lastrowid}: {a.type} seq {m[4]} to {a.percent}% of {a.group or 'all devices'}")
         elif a.action == "widen":
             n = con.execute("UPDATE rollouts SET percent=? WHERE id=? AND status='active'",

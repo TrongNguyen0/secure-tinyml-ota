@@ -1,0 +1,13 @@
+# Zephyr workspace for the node: only the modules the STM32L476 + MCUboot build needs.
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.4.2
+      import:
+        name-allowlist: [cmsis, cmsis_6, hal_stm32, mcuboot, zcbor]
+  self:
+    path: stm32-node

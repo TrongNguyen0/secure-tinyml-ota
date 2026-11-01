@@ -1,416 +1,434 @@
-# Secure TinyML OTA — Giai đoạn 1 (Đồ án 2)
+# Secure TinyML OTA — Giai đoạn 2 (Đồ án tốt nghiệp)
 
-**Giám sát rung động bằng TinyML trên ESP32-S3, cập nhật an toàn firmware và mô hình AI từ xa qua máy chủ Raspberry Pi 5.**
+**Giám sát rung động bằng TinyML trên ESP32-S3, cập nhật an toàn firmware, mô hình AI và nút STM32 từ xa; root of
+trust phần cứng; cập nhật theo đợt cho nhiều thiết bị.**
 
 | Tài liệu | Nội dung |
 |---|---|
-| **README.md** (file này) | Hệ thống chạy như thế nào, chức năng, cách dùng từng bước, kết quả kiểm thử |
-| [../CHANGELOG.md](../CHANGELOG.md) | Lịch sử thay đổi, quyết định, các lỗi đã phát hiện và sửa |
-| [../docs/DESIGN.md](../docs/DESIGN.md) | Bản thiết kế gốc: bài toán, phần cứng, 2 giai đoạn, chỉ tiêu |
+| **README.md** (file này) | Hệ thống chạy như thế nào, chức năng, cách dùng từng bước, giao thức, kết quả |
+| [docs/SECURITY-EVAL.md](docs/SECURITY-EVAL.md) | Đánh giá bảo mật: 18 kiểu tấn công, cơ chế chặn, bài kiểm thử chứng minh |
+| [../CHANGELOG.md](../CHANGELOG.md) | Lịch sử thay đổi, quyết định, lỗi đã phát hiện và sửa |
+| [../docs/DESIGN.md](../docs/DESIGN.md) | Bản thiết kế gốc (2 giai đoạn) |
+| [../giai-doan-1](../giai-doan-1/README.md) | Giai đoạn 1: nền tảng mà giai đoạn này mở rộng |
 
-**Trạng thái:** toàn bộ phần mềm Giai đoạn 1 đã viết xong và **đã kiểm thử trên PC**: test C, test suy luận TFLite
-Micro, test Python, build firmware thật, test đầu-cuối với máy chủ thật. **Chưa chạy trên phần cứng thật**; các bước
-ở mục 6 là để làm điều đó.
+**Trạng thái:** toàn bộ phần mềm đã viết và **đã kiểm thử trên PC**:
+- firmware ESP32-S3: cấu hình thường và cấu hình bảo mật, đều build và ký thật;
+- nút STM32: Zephyr + MCUboot, build thật;
+- test C (ASan/UBSan + fuzz), test suy luận TFLite Micro, test Python;
+- test đầu-cuối với máy chủ thật và đội thiết bị giả lập.
 
----
-
-## 1. Tóm tắt trong 30 giây
-
-```
-          (PC của nhóm, giữ KHÓA KÝ)                       (Raspberry Pi 5, pi-server)
- dữ liệu ─▶ huấn luyện ─▶ gói mô hình ─▶ KÝ SỐ ─▶ scp ─▶  Caddy phát file tĩnh  ◀── thiết bị tải về
-                         firmware .bin ─┘                  fota: telemetry, sự kiện, dashboard ◀── thiết bị gửi lên
-                                                                     ▲
-                                                 HTTPS (Cloudflare Tunnel) qua Wi-Fi
-                                                                     │
- ADXL345 ─SPI─▶ ESP32-S3: FFT ─▶ 105 đặc trưng ─▶ autoencoder int8 ─▶ điểm bất thường ─▶ telemetry
-                          │
-                          ├─ OTA mô hình: kiểm chữ ký ─▶ ghi vùng dự phòng ─▶ SHA-256 ─▶ tự kiểm tra ─▶ chuyển nguyên tử
-                          ├─ OTA firmware: kiểm chữ ký ─▶ ota_0/ota_1 ─▶ khởi động lại ─▶ tự kiểm tra ─▶ giữ hoặc quay về
-                          └─ BLE: xem trạng thái, cấu hình Wi-Fi/URL/token (chỉ vài phút đầu sau khi bật)
-```
-
-**Ba ý chính:**
-1. Thiết bị tự phát hiện rung động bất thường bằng AI chạy ngay trên chip, không cần mạng để suy luận.
-2. Firmware và mô hình đều được **ký số trên máy của nhóm**. Máy chủ chỉ chuyển file; kể cả khi máy chủ bị chiếm
-   quyền, kẻ tấn công cũng không cài được bản giả.
-3. Cập nhật **chịu được mất điện ở bất kỳ thời điểm nào**, có tự kiểm tra và tự quay về bản cũ.
+**Chưa chạy trên phần cứng thật.** Phần đốt eFuse cố ý không tự động hóa (mục 7.9).
 
 ---
 
-## 2. Hệ thống chạy như thế nào
+## 1. Giai đoạn 2 thêm gì so với Giai đoạn 1
 
-### 2.1 Đo và phát hiện bất thường (liên tục, trên thiết bị)
-
-| Bước | Ở đâu | Chi tiết |
+| Mảng | Giai đoạn 1 | Giai đoạn 2 |
 |---|---|---|
-| 1. Lấy mẫu | `components/adxl345` | ADXL345 3200 Hz, ±16 g, SPI 5 MHz. FIFO 32 mẫu, ngắt khi đủ 16 mẫu (watermark), đọc theo lô. Tràn FIFO được đếm là mẫu bị mất |
-| 2. Cửa sổ trượt | `main/sensor.c` | Mỗi trục giữ 1024 mẫu gần nhất (0.32 s). Cứ 512 mẫu mới (chồng 50 %) thì xử lý một cửa sổ, tức ~6 lần/giây |
-| 3. Đặc trưng | `components/core/vibe_features.c` | Mỗi trục: bỏ DC, cửa sổ Hann, FFT 1024 điểm, năng lượng 32 dải tần (log), RMS, kurtosis, đỉnh → **105 số** |
-| 4. Mô hình | `components/infer` | Chuẩn hóa (trung bình/độ lệch đi kèm gói mô hình) → lượng tử int8 → autoencoder (105→48→12→48→105) trên TFLite Micro → điểm = sai số tái tạo (MSE) |
-| 5. Quyết định | `main/sensor.c` | Điểm > ngưỡng (đi kèm gói mô hình) ⇒ bất thường |
-| 6. Báo cáo | `main/telemetry.c` | Mỗi 10 s gửi lên Pi: số cửa sổ, số bất thường, điểm trung bình/lớn nhất, ngưỡng, phiên bản, RSSI, heap, mẫu bị mất, thời gian xử lý mỗi cửa sổ |
-
-Vì sao **autoencoder**: chỉ cần học dữ liệu *bình thường*, nên phát hiện được cả kiểu lỗi chưa từng gặp. Ngoài thực tế,
-dữ liệu lỗi rất hiếm.
-
-### 2.2 Cập nhật mô hình (từ PC đến thiết bị)
-
-```
-PC:  ml/train.py ─▶ ml/out/model.pkg ─▶ tools/release.py model ... --seq N ─▶ tools/publish.py pi@<tailscale-ip>
-Pi:  projects/fota/artifacts/vibe-s3/model.txt (manifest) + model.sig (chữ ký) + blobs/<sha256>.bin
-ESP32-S3 (mỗi 5 phút, hoặc ngay khi nhận lệnh BLE "check"):
-  1. tải model.txt + model.sig
-  2. kiểm chữ ký ECDSA P-256 bằng khóa công khai nhúng trong firmware ── sai ⇒ "rejected bad_signature"
-  3. đọc manifest; kiểm: đúng loại thiết bị, seq > seq đã cài, firmware đủ mới, cùng phiên bản đặc trưng, vừa vùng nhớ
-  4. tải blobs/<sha256>.bin (địa chỉ suy ra từ hash đã ký, không lấy từ máy chủ), ghi dần vào vùng KHÔNG dùng
-     (model_a/model_b), vừa ghi vừa tính SHA-256 ── sai ⇒ "rejected hash_mismatch"
-  5. ánh xạ vùng vừa ghi (mmap), kiểm tra cấu trúc gói ── sai ⇒ "rejected bad_package"
-  6. chạy mô hình mới trên 8 mẫu golden đi kèm; so với điểm số PC đã tính ── lệch > max_err ⇒ "rejected selftest"
-  7. ghi trạng thái mới vào NVS bằng MỘT lần ghi nguyên tử ⇒ chuyển sang mô hình mới ngay, không cần khởi động lại
-  8. gửi sự kiện "model_update ok" kèm thời gian cập nhật và sai số self-test
-```
-
-Mất điện trước bước 7: thiết bị vẫn chạy mô hình cũ. Mất điện sau bước 7: thiết bị chạy mô hình mới. Không có trạng
-thái nào ở giữa. Test `test_core` kiểm chứng điều này bằng cách cắt điện ở **cả 32 thao tác** của một lần cập nhật.
-
-### 2.3 Cập nhật firmware
-
-```
-PC:  sửa firmware/esp32s3/version.txt (= seq mới) ─▶ idf.py build ─▶ tools/release.py firmware build/....bin --seq N
-     (release.py đọc version nhúng trong file .bin và từ chối nếu không khớp --seq)
-ESP32-S3:
-  1-3. giống mô hình (chữ ký, seq > firmware đang chạy, vừa vùng 3 MB)
-  4.   tải vào vùng ota_0/ota_1 KHÔNG chạy, vừa ghi vừa tính SHA-256; ESP-IDF kiểm tra cấu trúc ảnh
-  5.   lưu "đang chờ báo cáo" vào NVS, đặt vùng mới làm vùng khởi động, khởi động lại
-  6.   firmware mới chạy ở trạng thái CHỜ XÁC NHẬN; tự kiểm tra trong 120 s: cảm biến đọc được + kết nối được máy chủ
-       - đạt ⇒ đánh dấu hợp lệ
-       - không đạt ⇒ tự quay về bản cũ
-       - treo / crash / mất điện trước khi đánh dấu ⇒ bootloader tự quay về bản cũ ở lần khởi động sau
-  7.   báo "fw_update ok" (kèm thời gian tải) hoặc "rolled_back"
-```
-
-### 2.4 Cấu hình qua BLE
-
-Thiết bị phát BLE tên `vibe-XXXX`. Dùng `tools/provision.py` để đặt Wi-Fi, URL máy chủ, id và token thiết bị, chế độ
-chạy, hoặc ra lệnh `check` / `reboot`.
-- Ghi cấu hình **chỉ được chấp nhận trong 5 phút đầu sau khi bật nguồn**: phải có mặt và cắm lại nguồn mới đổi được.
-- Ghi yêu cầu **kết nối đã mã hóa** (LE Secure Connections).
-- Đọc trạng thái thì lúc nào cũng được.
-
-### 2.5 Thu dữ liệu thật
-
-Đặt `mode=collect` qua BLE ⇒ thiết bị gửi dữ liệu thô qua cổng USB-UART 921600 baud, theo khung có số thứ tự và
-checksum. `ml/collect.py` ghi thành `ml/data/<trạng thái>-s<tốc độ>-<thời gian>.npy` và báo số khung bị mất.
+| Manifest | `key=value` + file `.sig` riêng | **CBOR + COSE_Sign1 (ES256)** theo kiểu IETF SUIT, gói gọn trong **1 file** đổi tên nguyên tử |
+| Định danh thiết bị | token bearer | **khóa ECDSA P-256 sinh ngay trên chip**, mọi request được ký, bộ đếm chống phát lại |
+| Cập nhật | tải toàn bộ | **delta (detools)**: patch còn **1.6–1.8 %** kích thước; hash của patch và của ảnh kết quả đều được kiểm |
+| Kênh truyền | Wi-Fi | Wi-Fi **và BLE OTA**, cùng một đường kiểm chữ ký và cài đặt |
+| Nhiều thiết bị | mọi máy nhận cùng một bản | **rollout canary**: theo % hoặc nhóm, **tự dừng** khi tỉ lệ lỗi vượt ngưỡng, rồi promote |
+| AI | autoencoder phát hiện bất thường | **+ phân loại kiểu lỗi** (phân tầng), **hiệu chỉnh ngưỡng tại chỗ**, **phát hiện drift** |
+| Thiết bị khác loại | — | **nút STM32 (Zephyr + MCUboot)**, ESP32-S3 làm gateway qua **SMP over UART** |
+| Root of trust | kiểm chữ ký bằng phần mềm | **Secure Boot v2 + Flash Encryption + chống hạ cấp bằng eFuse + NVS mã hóa** (cấu hình riêng) |
+| Đo đạc | thời gian xử lý | **+ năng lượng mỗi lần cập nhật** (INA219 trên STM32, chân đánh dấu từ ESP32) |
+| Kiểm thử | test C, e2e | **+ fuzz 220 000 đầu vào**, đối chiếu chéo C ↔ Python (chữ ký, SMP), e2e có rollout, **CI** |
 
 ---
 
-## 3. Chức năng và nơi kiểm thử
+## 2. Kiến trúc
+
+```
+        PC của nhóm (OFFLINE, giữ 3 khóa: update_priv, secure_boot_signing_key, mcuboot_ec256)
+  dữ liệu ─▶ train.py ─▶ model.pkg ─┐
+  idf.py build ─▶ firmware.bin ─────┼─▶ release.py: COSE_Sign1(manifest CBOR) [+ patch delta] ─▶ publish.py (scp)
+  west build ─▶ zephyr.signed.bin ──┘                                     (stable hoặc --candidate)
+                                                    │
+                    Raspberry Pi 5 — pi-server, projects/fota
+                    ├─ Caddy: /fota/artifacts/** (tĩnh: blobs, .cose)
+                    └─ fota app: GET /api/v1/update/<type>  (request KÝ) → chọn manifest theo rollout
+                                 POST telemetry / events (request KÝ) · dashboard · rollout tự dừng
+                                                    │ HTTPS qua Cloudflare Tunnel
+     ┌──────────────────────────────────────────────┴───────────────────────────────┐
+     │ ESP32-S3: ADXL345 → FFT → 105 đặc trưng → autoencoder int8 → bất thường?        │
+     │          → bộ phân loại int8 → loại lỗi (imbalance / loose / unknown)           │
+     │          hiệu chỉnh ngưỡng · drift (Page-Hinkley) · khóa thiết bị (NVS)         │
+     │          install.c: firmware/mô hình, full hoặc delta, từ Wi-Fi hoặc BLE        │
+     │          node.c: gateway SMP ───────── UART1 ──────────┐                        │
+     │          GPIO đánh dấu "đang cập nhật" ──────────────┐ │                        │
+     └──────────────────────────────────────────────────────┼─┼────────────────────────┘
+                                                            ▼ ▼
+                         STM32 NUCLEO-L476RG: MCUboot + Zephyr (SMP server, tự xác nhận ảnh)
+                         INA219 nối tiếp nguồn ESP32 → CSV ~500 Hz → tools/energy.py
+```
+
+---
+
+## 3. Hệ thống chạy như thế nào
+
+### 3.1 Phát hiện, phân loại, tự thích nghi (trên ESP32-S3)
+
+1. Lấy mẫu, cửa sổ và trích đặc trưng giống GĐ1 (ADXL345 3200 Hz, cửa sổ 1024 mẫu chồng 50%, 105 đặc trưng).
+2. **Autoencoder int8** cho điểm bất thường. Điểm vượt ngưỡng thì cửa sổ là bất thường.
+3. Chỉ những cửa sổ bất thường mới qua **bộ phân loại int8** để gán kiểu lỗi. Nếu độ tin cậy < 0.6, cửa sổ được gán
+   **`unknown`**, tức là một kiểu lỗi mô hình chưa từng học.
+   - Lý do phân tầng: thử cho bộ phân loại học cả lớp "normal" thì nó nhầm 238/496 cửa sổ "loose" thành "normal",
+     trong khi autoencoder bắt được 100% (CHANGELOG, lỗi số 10).
+4. **Hiệu chỉnh ngưỡng tại chỗ** (`cmd=calibrate` qua BLE, khi máy đang chạy khỏe):
+   - Thu 300 cửa sổ (~50 s), đặt ngưỡng = phân vị 99.5% × 1.5, đúng công thức của `train.py`.
+   - Ngưỡng mới lưu trong NVS, gắn với seq của mô hình: đổi mô hình thì quay về ngưỡng của gói.
+5. **Drift**: kiểm định Page-Hinkley trên log(điểm) của các cửa sổ bình thường. Khi mức nền tăng dần (mòn, lỏng ốc
+   từ từ, đổi điểm vận hành), thiết bị gửi **một** sự kiện `drift` và dashboard hiện cảnh báo.
+   - Kiểm thử: drift tăng 30% được phát hiện sau **22 cửa sổ (~4 s)**, không báo nhầm lần nào trong 10 000 cửa sổ ổn định.
+
+### 3.2 Định danh thiết bị và request có chữ ký
+
+- **Khóa:** lần khởi động đầu, chip sinh khóa ECDSA P-256 bằng RNG phần cứng và lưu trong NVS. Với cấu hình bảo mật,
+  NVS được mã hóa bằng khóa HMAC trong eFuse, nên khóa không rời khỏi chip.
+- **Đăng ký:** đọc khóa công khai qua BLE (`provision.py identity`), rồi `app.admin enroll` trên Pi. Dấu vân tay
+  (8 byte đầu của SHA-256) hiện ở cả log thiết bị lẫn dashboard để đối chiếu.
+- **Mỗi request** có 3 header:
+  - `X-Device-Id`
+  - `X-Counter`: tăng nghiêm ngặt. Giá trị được *đặt trước* 256 số một lần vào NVS để khỏi ghi flash mỗi request,
+    và không lặp lại sau khi khởi động lại.
+  - `X-Signature`: chữ ký trên chuỗi `METHOD \n path \n counter \n sha256(body)`.
+- **Máy chủ** kiểm chữ ký rồi tăng `last_counter` bằng **một câu lệnh nguyên tử**, nên request bị phát lại luôn bị từ chối.
+
+### 3.3 Cập nhật (Wi-Fi)
+
+```
+1. GET /api/v1/update/model   (request ký) → máy chủ chọn: candidate của rollout đang chạy (nếu thiết bị được chọn)
+                                             hoặc stable (bản mới nhất giữa file stable và rollout đã promote)
+2. kiểm COSE_Sign1 (ES256, khóa nhúng trong firmware) TRƯỚC khi đọc nội dung manifest
+3. luật: đúng class, seq > bản đã cài, firmware đủ mới, cùng phiên bản đặc trưng, vừa vùng nhớ,
+         secure_version ≥ bộ đếm eFuse (firmware)
+4. nếu manifest có delta VÀ bản đang chạy đúng là bản gốc (so SHA-256) → tải patch, ngược lại tải bản đầy đủ
+   (địa chỉ tải = artifacts/blobs/<sha256 trong manifest>.bin, không bao giờ do máy chủ chỉ định)
+5. install.c: byte đến → hash(patch) → detools → hash(ảnh) → ghi vùng KHÔNG chạy
+   - mô hình: vùng model_a/b (gom khối 16 byte cho flash encryption) → self-test 2 mô hình → commit NVS nguyên tử
+   - firmware: ota_0/1 (xóa dần trong lúc ghi) → esp_ota_end (với secure boot: kiểm chữ ký RSA) → khởi động lại
+                → tự kiểm tra trong 120 s → giữ, hoặc bootloader tự quay về bản cũ
+6. sự kiện về máy chủ: ok / rejected / failed / rolled_back, lý do, thời gian, full hay delta
+```
+
+### 3.4 Cập nhật qua BLE
+
+`tools/ble_update.py` gửi **đúng file `.cose` và blob** đã phát hành, qua dịch vụ GATT OTA.
+- Gói `B` (bắt đầu), rồi các gói dữ liệu `[offset][bytes]`, rồi gói `E` (kết thúc).
+- Thiết bị kiểm chữ ký manifest **ngay khi nhận đủ manifest**, trước byte payload đầu tiên. Sau đó dùng
+  **cùng `install.c`** như đường Wi-Fi.
+- Mất gói hoặc lặp gói (offset không liên tục) thì hủy ngay.
+- Sau khi cài xong firmware, thiết bị khởi động lại và báo kết quả lên máy chủ khi có mạng.
+
+### 3.5 Nút STM32 (ESP32-S3 làm gateway)
+
+1. Lấy manifest loại `node` (class `stm32-l476`), kiểm chữ ký và luật cài đặt.
+2. Đọc phiên bản đang chạy của STM32 qua SMP (`image state`).
+3. Tải ảnh MCUboot đã ký vào PSRAM, kiểm SHA-256.
+4. **SMP upload** từng khối 256 byte qua UART1 (tiếp tục theo `off` mà STM32 trả về).
+5. Kiểm ảnh đã vào slot 1 với đúng số phiên bản. Nếu không vào được (sai chữ ký imgtool) thì `rejected not_in_slot1`.
+6. `image test` + `reset`. MCUboot đổi slot, ứng dụng mới **tự kiểm tra (đọc được INA219) rồi mới tự xác nhận**.
+7. Đọc lại: chạy bản mới và đã xác nhận thì `ok`; MCUboot đã quay về bản cũ thì `rolled_back`.
+
+Hai lớp chữ ký: manifest COSE (ESP32 kiểm) và chữ ký imgtool (MCUboot kiểm).
+
+### 3.6 Rollout canary
+
+```
+release.py model ml/out/model.pkg --seq 7 --candidate          → vibe-s3/candidates/model-7.cose
+fota rollout start model vibe-s3/candidates/model-7.cose --percent 10 --halt-at 0.2 --min 3
+```
+- **Chọn thiết bị:** hash(id rollout, id thiết bị) mod 100 < phần trăm. Kết quả xác định: cùng thiết bị luôn được hoặc
+  không được chọn, và **mở rộng phần trăm thì giữ nguyên các thiết bị đã chọn**. Có thể giới hạn theo nhóm
+  (`--group lab`).
+- **Tự dừng:** mỗi sự kiện cập nhật của seq đó được tính. Khi ≥ `min` thiết bị đã thử và tỉ lệ thất bại
+  (rejected/failed/rolled_back) ≥ `halt-at`, đợt bị **dừng** và mọi thiết bị quay về kênh stable.
+- **Promote:** chỉ đổi trạng thái trong DB. App chỉ có quyền **đọc** `artifacts/`, nên không thể sửa thứ thiết bị
+  tải về.
+- E2E đã kiểm: bản canary hỏng đến được 2/8 thiết bị thì tự dừng, cả đội vẫn ở bản cũ. Bản tốt cho nhóm `lab`, sau
+  đó promote thì mọi thiết bị nhận.
+
+### 3.7 Root of trust phần cứng (cấu hình `sdkconfig.secure`)
+
+| Thành phần | Tác dụng |
+|---|---|
+| Secure Boot v2 (RSA-3072) | Bootloader chỉ chạy ảnh ký bằng `keys/secure_boot_signing_key.pem`; `esp_ota_end` kiểm cả ảnh OTA |
+| Flash Encryption (XTS-AES) | Firmware, **mô hình** (vùng `encrypted`) và NVS không đọc được bằng dây |
+| NVS encryption (HMAC eFuse) | Khóa thiết bị và cấu hình được mã hóa bằng khóa chỉ chip đó có |
+| Anti-rollback (`secure_version`, eFuse 16 nấc) | Bootloader từ chối ảnh cũ dù ký đúng; manifest mang `secure_version`, thiết bị kiểm trước khi tải |
+| Bảng phân vùng riêng | Bootloader bảo mật 44 KB không vừa dưới 0x8000 → bảng ở 0x10000 (`partitions_secure.csv`) |
+
+### 3.8 Đo năng lượng
+
+Ghép mạch như sau:
+- INA219 mắc nối tiếp nguồn 5 V của ESP32-S3.
+- Chân `CONFIG_APP_PIN_ENERGY_MARKER` của ESP32 nối vào PA0 của STM32.
+- ESP32 giữ chân này **mức cao từ `install_begin` tới `install_finish`**.
+
+STM32 gửi CSV `t_us,bus_mV,current_uA,marker` qua ST-Link. `tools/energy.py` tích phân V·I trên từng khoảng đánh dấu
+và in thời gian, năng lượng (mJ), công suất trung bình, dòng đỉnh cho từng lần cập nhật. Dùng để so sánh full/delta và
+Wi-Fi/BLE.
+
+---
+
+## 4. Chức năng và kiểm thử
 
 | Chức năng | Code | Kiểm thử |
 |---|---|---|
-| Driver ADXL345 3200 Hz, FIFO, ngắt, đếm mẫu mất | `components/adxl345` | build; cần phần cứng |
-| Trích 105 đặc trưng, bản C khớp bản Python | `core/vibe_features.c`, `ml/features.py` | `test_core`: 14 cửa sổ × 105 đặc trưng, sai số ≤ 3×10⁻⁶ |
-| Suy luận int8 TFLite Micro + golden self-test | `components/infer` | `test_infer`: cùng mã TFLM với firmware, điểm số khớp Python ≤ 7×10⁻⁴ |
-| Manifest ký số ECDSA P-256, bộ phân tích chặt | `core/manifest.c` | `test_core`: 22 trường hợp (hợp lệ, sửa, sai khóa, sai định dạng) |
-| Luật cài đặt (loại, seq, firmware, đặc trưng, kích thước) | `core/manifest.c` | `test_core`: 9 trường hợp |
-| Gói mô hình có kiểm tra biên | `core/package.c`, `ml/package.py` | `test_core`: 12 gói hỏng; `pytest` |
-| Kho A/B chịu mất điện, tự lùi khi hỏng | `core/store.c`, `main/model.c` | `test_core`: cắt điện ở 32 điểm; lật bit vùng đang chạy |
-| OTA mô hình | `main/updater.c`, `main/model.c` | `run_e2e`: 8 kịch bản qua máy chủ thật |
-| OTA firmware + rollback bootloader | `main/updater.c` | `run_e2e` (ảnh firmware thật); rollback cần phần cứng |
-| Telemetry, sự kiện, thời gian xử lý | `main/telemetry.c` | `run_e2e`, `pytest` máy chủ |
-| BLE trạng thái/cấu hình, cửa sổ 5 phút | `main/ble.c`, `main/config.c` | build; cần phần cứng |
-| Chế độ thu dữ liệu, giao thức khung | `main/sensor.c`, `ml/collect.py` | `pytest`: khung bị cắt, nhiễu, sai checksum |
-| Dữ liệu giả lập, huấn luyện, lượng tử hóa | `ml/synth.py`, `ml/train.py` | `pytest`; kiểm trên dữ liệu seed mới |
-| Khóa ký, phát hành, đẩy lên Pi | `tools/keygen.py`, `release.py`, `publish.py` | `pytest`; `run_e2e` |
-| Máy chủ: token thiết bị, telemetry, dashboard | `server/fota` | `pytest` (5 test) + `run_e2e` qua Caddy thật |
-| Thiết bị giả lập (demo không cần phần cứng) | `tools/device_sim.py` | dùng trong `run_e2e` |
+| CBOR đọc/ghi có kiểm biên | `core/cbor.c` | `test_core` cbor + fuzz |
+| COSE_Sign1 ES256 | `core/cose.c`, `tools/cose.py` | `test_core`: 32 trường hợp; `pytest` |
+| Manifest v2 + luật (`secure_version`) | `core/manifest.c`, `tools/release.py` | `test_core`, `pytest`, `run_e2e` |
+| Gói mô hình v2 (2 mô hình, nhãn) | `core/package.c`, `ml/package.py` | `test_core`: 21 gói; `pytest` |
+| Kho A/B + flush 16 byte, chịu mất điện | `core/store.c`, `main/model.c` | `test_core`: cắt điện ở mọi thao tác |
+| Delta detools | `core/delta.c`, `components/detools`, `tools/delta.py` | `test_core`: 2 cặp, patch hỏng, sai bản gốc; `run_e2e` |
+| Đường cài đặt chung | `main/install.c` | build; logic qua `test_core` |
+| BLE OTA | `core/blexfer.c`, `main/ble.c`, `tools/ble_update.py` | `test_core` blexfer; `pytest` plan |
+| Khóa thiết bị + request ký + bộ đếm | `core/reqsig.c`, `main/identity.c`, `server/fota/app/reqsig.py` | `test_core` + đối chiếu Python; `pytest`; `run_e2e` |
+| Gateway SMP cho STM32 | `core/smp.c`, `main/node.c` | `test_core` + đối chiếu thư viện `smp`; fuzz |
+| Nút STM32 (MCUboot, tự xác nhận, đo năng lượng) | `firmware/stm32-node` | build Zephyr 4.4.2 sysbuild |
+| Autoencoder + bộ phân loại int8 | `components/infer`, `ml/train.py` | `test_infer`: khớp Python 14/14 cửa sổ |
+| Hiệu chỉnh ngưỡng, drift | `core/adapt.c`, `main/model.c` | `test_core`: khớp numpy; drift sau 22 cửa sổ |
+| Rollout canary, tự dừng, promote | `server/fota/app/main.py`, `admin.py` | `pytest` (20 thiết bị), `run_e2e` (10 thiết bị) |
+| Cấu hình bảo mật | `sdkconfig.secure`, `partitions_secure.csv`, `scripts/build_secure.sh` | build + `espsecure verify_signature` |
+| Đo năng lượng | `tools/energy.py`, `stm32-node/src/main.c` | `pytest` (tích phân) |
+| CI | `../.github/workflows/ci.yml` | GitHub Actions |
 
 ---
 
-## 4. Cấu trúc repo
+## 5. Cấu trúc thư mục
 
 ```
-giai-doan-1/
-├── README.md                    (CHANGELOG.md, docs/DESIGN.md ở thư mục cha)
-├── requirements.txt             thư viện Python phía PC (đã khóa phiên bản)
-├── scripts/test_all.sh          chạy toàn bộ kiểm thử
-├── firmware/esp32s3/            dự án ESP-IDF 5.5
-│   ├── version.txt              số thứ tự firmware (seq) = chống hạ cấp
-│   ├── partitions.csv           ota_0, ota_1 (3 MB), model_a, model_b (1 MB), nvs, coredump
-│   ├── sdkconfig.defaults       rollback, PSRAM, NimBLE, console 921600
-│   ├── main/                    ứng dụng: config, net, sensor, model, updater, telemetry, ble, Kconfig
-│   │   └── update_pub.pem       khóa công khai để kiểm chữ ký (tạo bằng tools/keygen.py)
-│   ├── components/core/         logic thuần C, chạy cả trên PC: vibe_features, manifest, package, store
-│   ├── components/infer/        TFLite Micro (esp-tflite-micro 1.4.1)
-│   ├── components/adxl345/      driver cảm biến
-│   └── test/host/               test C trên PC (Docker): test_core.c, test_infer.cc
-├── ml/                          features.py, synth.py, collect.py, train.py, package.py
-├── tools/                       keygen.py, release.py, publish.py, provision.py, device_sim.py
-├── server/fota/                 dự án pi-server: Caddyfile, compose.yml, app/ (FastAPI), tests/
-├── tests/fixtures/              sinh dữ liệu kiểm thử cho test C từ chính các công cụ Python
-├── tests/python/                test Python cho ml/ và tools/
-├── tests/e2e/                   test đầu-cuối: Caddy + fota + thiết bị giả lập
-└── keys/                        KHÓA RIÊNG (không bao giờ commit, đã có trong .gitignore)
-```
-
----
-
-## 5. Chạy thử trên PC (chưa cần phần cứng)
-
-Cần: Python 3.12, Docker Desktop, Git Bash (Windows) hoặc bash.
-
-```bash
-python -m venv .venv
-.venv/Scripts/pip install -r requirements.txt     # Linux/macOS: .venv/bin/pip
-bash scripts/test_all.sh                          # ~1.5 phút khi đã có cache; lần đầu lâu hơn (tải image)
-bash scripts/test_all.sh --quick                  # bỏ build firmware và test đầu-cuối
-```
-
-`test_all.sh` lần lượt:
-1. sinh dữ liệu giả lập và huấn luyện (nếu chưa có),
-2. sinh fixture,
-3. chạy `pytest`,
-4. chạy test C có AddressSanitizer và test TFLite Micro,
-5. build firmware bằng ESP-IDF 5.5.6 trong Docker,
-6. dựng Caddy của pi-server + máy chủ fota trong Docker (chỉ mở `127.0.0.1:18080`) rồi chạy thiết bị giả lập qua 8
-   kịch bản tấn công/cập nhật.
-
-Demo thiết bị giả lập với máy chủ thật (sau khi triển khai mục 6.4):
-
-```bash
-.venv/Scripts/python tools/device_sim.py --base https://<url>/fota --id sim01 --token <token> --fw-seq 1
+giai-doan-2/
+├── README.md · docs/SECURITY-EVAL.md · requirements.txt
+├── scripts/test_all.sh            mọi kiểm thử (--quick, --node)
+├── scripts/build_secure.sh        build cấu hình bảo mật + kiểm chữ ký
+├── firmware/esp32s3/
+│   ├── partitions.csv · partitions_secure.csv · sdkconfig.defaults · sdkconfig.secure · version.txt
+│   ├── main/       config, net (request ký), identity, sensor, model, install, updater, node, telemetry, ble
+│   ├── components/core/      cbor, cose, manifest, package, store, delta, reqsig, adapt, blexfer, smp, vibe_features
+│   ├── components/infer/     TFLite Micro: 2 mô hình
+│   ├── components/detools/   detools 0.53.0 + heatshrink (BSD-2 / ISC, nguyên bản)
+│   ├── components/adxl345/
+│   └── test/host/            test_core.c, test_infer.cc, run.sh, Dockerfile
+├── firmware/stm32-node/          Zephyr app: src/main.c, prj.conf, sysbuild.conf, VERSION, boards/, west.yml, build.sh
+├── ml/                           features, synth, collect, package (v2), train (AE + bộ phân loại)
+├── tools/                        keygen, release (COSE, delta, candidate, node), publish, cose, delta, provision,
+│                                 ble_update, device_sim, energy
+├── server/fota/                  app/main.py (API ký, rollout), app/admin.py, app/reqsig.py, Caddyfile, compose.yml
+└── tests/                        fixtures (+ check_from_c.py), python, e2e
 ```
 
 ---
 
-## 6. Chạy với phần cứng thật
-
-### 6.1 Lắp mạch
-
-Theo [docs/DESIGN.md mục 3](../docs/DESIGN.md): ESP32-S3-DevKitC-1 N16R8, ADXL345 nối SPI.
-
-| ADXL345 | ESP32-S3 |
-|---|---|
-| VCC / GND | 3V3 / GND |
-| SCL (SCLK) | GPIO12 |
-| SDA (SDI, MOSI) | GPIO11 |
-| SDO (MISO) | GPIO13 |
-| CS | GPIO10 |
-| INT1 | GPIO9 |
-
-Đổi chân trong `idf.py menuconfig` → *Secure TinyML OTA → ADXL345 pins*. Gắn cảm biến **cứng** vào vỏ quạt.
-
-### 6.2 Khóa ký (làm MỘT lần cho cả nhóm)
+## 6. Chạy thử trên PC
 
 ```bash
-.venv/Scripts/python tools/keygen.py
-```
-- `keys/update_priv.pem`: **sao lưu offline ở 2 nơi** (USB cất riêng + trình quản lý mật khẩu). Mất khóa thì không bao
-  giờ cập nhật được các thiết bị đã nạp firmware nữa. Chỉ máy phát hành mới cần có nó.
-- `firmware/esp32s3/main/update_pub.pem`: commit vào repo để cả nhóm build ra cùng một firmware.
-- Repo hiện có sẵn một cặp khóa tạo lúc phát triển, khóa riêng nằm trong `keys/` trên máy đã tạo nó. Muốn dùng khóa
-  mới: `tools/keygen.py --force`, rồi build và nạp lại firmware bằng dây.
-
-### 6.3 Build và nạp firmware
-
-```bash
-# build (Docker, không cần cài ESP-IDF):
-docker run --rm -v "$PWD:/project" -w /project/firmware/esp32s3 espressif/idf:v5.5.6 idf.py build
-# hoặc cài ESP-IDF v5.5.x rồi: cd firmware/esp32s3 && idf.py build
-
-# nạp từ Windows (Docker không thấy cổng COM). Cắm vào cổng "UART" của DevKitC, xem số COM trong Device Manager:
-cd firmware/esp32s3/build
-../../../.venv/Scripts/python -m esptool --chip esp32s3 -p COM5 -b 921600 write-flash "@flash_args"
-# xem log:
-../../../.venv/Scripts/python -m serial.tools.miniterm COM5 921600
+# từ thư mục do-an-tinyml-ota/ (môi trường Python dùng chung cho 2 giai đoạn)
+python -m venv .venv && .venv/Scripts/pip install -r giai-doan-2/requirements.txt
+cd giai-doan-2
+bash scripts/test_all.sh           # mô hình, fixture, pytest, firmware thường + bảo mật, test C, e2e
+bash scripts/test_all.sh --quick   # bỏ build firmware và e2e
+bash scripts/test_all.sh --node    # thêm build STM32 (lần đầu tải image Zephyr ~7.6 GB)
 ```
 
-Có thể đặt sẵn Wi-Fi/URL/id khi build (`idf.py menuconfig` → *Secure TinyML OTA*), nhưng **không đặt token** vào
-cấu hình build: token nên được nạp qua BLE (mục 6.5).
+---
 
-### 6.4 Máy chủ trên Pi (dựa trên pi-server)
+## 7. Chạy với phần cứng thật
+
+### 7.1 Ba khóa (tạo một lần cho cả nhóm, giữ OFFLINE, sao lưu 2 nơi)
+
+| File | Tạo bằng | Dùng để | Mất thì |
+|---|---|---|---|
+| `keys/update_priv.pem` | `tools/keygen.py` | ký manifest (firmware, mô hình, node) | không cập nhật được thiết bị nào nữa |
+| `keys/secure_boot_signing_key.pem` | `scripts/build_secure.sh` (lần đầu) | ký ảnh cho Secure Boot | bo đã bật secure boot không chạy được ảnh mới |
+| `keys/mcuboot_ec256.pem` | `firmware/stm32-node/build.sh` (lần đầu) | ký ảnh STM32 cho MCUboot | STM32 không nhận ảnh mới |
+
+### 7.2 Firmware ESP32-S3 (cấu hình thường, dùng cho phát triển)
+
+Giống GĐ1 mục 6.3: `idf.py build` trong Docker, rồi nạp bằng `esptool` từ Windows. Bật chân đánh dấu năng lượng và
+nút STM32 trong `idf.py menuconfig` → *Secure TinyML OTA*.
+
+### 7.3 Máy chủ (pi-server)
 
 ```bash
-# trên PC: chép dự án lên Pi qua Tailscale
 scp -r server/fota pi@<tailscale-ip>:/srv/pi-server/projects/
 # trên Pi:
-cd /srv/pi-server
-mkdir -p projects/fota/data
+cd /srv/pi-server && mkdir -p projects/fota/data
 echo "FOTA_ADMIN_PASSWORD=$(openssl rand -base64 18)" > projects/fota/.env && chmod 600 projects/fota/.env
-cat projects/fota/.env                     # ghi lại mật khẩu dashboard
 ./pi up fota
-docker compose -f projects/fota/compose.yml exec fota python -m app.admin add dev01   # in ra token (chỉ 1 lần)
-./pi url                                   # URL công khai, ví dụ https://abc.trycloudflare.com
+alias fota='docker compose -f projects/fota/compose.yml exec -T fota python -m app.admin'
 ```
 
-- **URL máy chủ của thiết bị** = `<URL công khai>/fota`.
-- Dashboard: `<URL công khai>/fota/` (user `admin`, mật khẩu ở `.env`).
-- Log realtime: Dozzle `http://<tailscale-ip>:8081`, container `fota-fota-1` và `core-caddy-1`.
-
-> Quick tunnel đổi URL mỗi lần Pi khởi động lại; khi đó phải nạp lại URL qua BLE. Mua tên miền + named tunnel
-> (README của pi-server) để có URL cố định.
-
-### 6.5 Cấu hình thiết bị qua BLE
-
-Bật nguồn thiết bị (cửa sổ cấu hình 5 phút bắt đầu), rồi:
+### 7.4 Đăng ký thiết bị
 
 ```bash
-.venv/Scripts/python tools/provision.py scan
-.venv/Scripts/python tools/provision.py set vibe-1a2b ssid=<wifi> pass=<mật-khẩu> \
-    url=https://abc.trycloudflare.com/fota id=dev01 token=<token-ở-bước-6.4>
-.venv/Scripts/python tools/provision.py status vibe-1a2b
+# PC: bật nguồn thiết bị (cửa sổ cấu hình 5 phút), đọc khóa công khai
+.venv/Scripts/python tools/provision.py identity vibe-1a2b > dev01.pem
+scp dev01.pem pi@<tailscale-ip>:
+# Pi: so dấu vân tay in ra với dòng "device key fingerprint" trong log thiết bị
+fota enroll dev01 --group lab < ~/dev01.pem
+# PC:
+.venv/Scripts/python tools/provision.py set vibe-1a2b ssid=<wifi> pass=<mk> url=https://<url>/fota id=dev01
 ```
 
-Thiết bị tự khởi động lại, kết nối Wi-Fi và bắt đầu gửi telemetry (lúc này chưa có mô hình).
-
-### 6.6 Thu dữ liệu, huấn luyện, phát hành mô hình
+### 7.5 Mô hình: thu dữ liệu, huấn luyện, phát hành theo đợt
 
 ```bash
-.venv/Scripts/python tools/provision.py set vibe-1a2b mode=collect
-.venv/Scripts/python ml/collect.py --port COM5 --state normal    --speed 0 --seconds 60
-.venv/Scripts/python ml/collect.py --port COM5 --state normal    --speed 1 --seconds 60
-.venv/Scripts/python ml/collect.py --port COM5 --state imbalance --speed 1 --seconds 60 --note "khối 2 g ở đầu cánh"
-.venv/Scripts/python ml/collect.py --port COM5 --state loose     --speed 1 --seconds 60 --note "nới 2 ốc chân đế"
-#   ... cần ≥ 30 phiên "normal" ở nhiều ngày và nhiều tốc độ (xem CHANGELOG, lỗi số 7)
-.venv/Scripts/python tools/provision.py set vibe-1a2b mode=run
-
-rm -rf ml/data/syn-*                        # bỏ dữ liệu giả lập khi đã có dữ liệu thật
-.venv/Scripts/python ml/train.py            # -> ml/out/model.pkg, metrics.json (F1, ROC-AUC, theo từng trạng thái)
-.venv/Scripts/python tools/release.py model ml/out/model.pkg --seq 1 --version ae-real-1
+# thu dữ liệu như GĐ1 (mode=collect, ml/collect.py); cần ≥ 2 kiểu lỗi cho bộ phân loại
+.venv/Scripts/python ml/train.py                                   # metrics.json: F1, AUC, ma trận nhầm lẫn
+.venv/Scripts/python tools/release.py model ml/out/model.pkg --seq 7 --candidate --delta-from old/model.pkg
 .venv/Scripts/python tools/publish.py pi@<tailscale-ip>
-.venv/Scripts/python tools/provision.py cmd vibe-1a2b check   # hoặc chờ tối đa 5 phút
+# Pi:
+fota rollout start model vibe-s3/candidates/model-7.cose --percent 20 --halt-at 0.2 --min 3
+fota rollout list            # theo dõi tried/failed; tự dừng nếu lỗi nhiều
+fota rollout widen 1 100     # rồi:
+fota rollout promote 1
 ```
 
-Mỗi mô hình mới phải có **`--seq` lớn hơn** mô hình đang chạy.
-
-### 6.7 Phát hành firmware mới
+### 7.6 Firmware mới, kèm delta
 
 ```bash
-echo 2 > firmware/esp32s3/version.txt       # seq mới
-docker run --rm -v "$PWD:/project" -w /project/firmware/esp32s3 espressif/idf:v5.5.6 idf.py build
-.venv/Scripts/python tools/release.py firmware firmware/esp32s3/build/secure_tinyml_ota.bin --seq 2 --version 0.2.0
-.venv/Scripts/python tools/publish.py pi@<tailscale-ip>
+cp firmware/esp32s3/build/secure_tinyml_ota.bin old.bin        # bản đang chạy trên thiết bị
+echo 2 > firmware/esp32s3/version.txt && <build>
+.venv/Scripts/python tools/release.py firmware firmware/esp32s3/build/secure_tinyml_ota.bin --seq 2 --delta-from old.bin
 ```
+
+### 7.7 BLE OTA
+
+```bash
+.venv/Scripts/python tools/ble_update.py vibe-1a2b dist/artifacts/vibe-s3/model.cose
+.venv/Scripts/python tools/ble_update.py vibe-1a2b dist/artifacts/vibe-s3/firmware.cose --delta
+```
+
+### 7.8 Nút STM32 và đo năng lượng
+
+```bash
+# build (Docker; workspace Zephyr nằm trong volume sto-zephyr-ws, ngoài repo)
+docker run --rm -v "$PWD:/src" -v sto-zephyr-ws:/ws zephyrprojectrtos/ci:v0.29.4 bash /src/firmware/stm32-node/build.sh
+# nạp lần đầu (MCUboot + app) bằng STM32CubeProgrammer: firmware/stm32-node/build/merged.hex
+# phát hành bản node mới: tăng VERSION_TWEAK trong firmware/stm32-node/VERSION, build lại, rồi
+.venv/Scripts/python tools/release.py node firmware/stm32-node/build/stm32-node/zephyr/zephyr.signed.bin --seq 2
+```
+
+Nối dây:
+
+| STM32 NUCLEO-L476RG | Nối với |
+|---|---|
+| PA9 (D8) TX / PA10 (D2) RX | ESP32-S3 GPIO18 RX / GPIO17 TX (UART1), chung GND |
+| PB8 (D15) / PB9 (D14) | INA219 SCL / SDA, INA219 mắc nối tiếp nguồn ESP32 |
+| PA0 (A0) | ESP32-S3 `CONFIG_APP_PIN_ENERGY_MARKER` |
+
+```bash
+.venv/Scripts/python tools/energy.py --port COM7 --seconds 600 --csv energy.csv
+```
+
+### 7.9 Cấu hình bảo mật trên bo riêng (KHÔNG HOÀN TÁC)
+
+> ⚠️ Chỉ làm trên **bo ESP32-S3 thứ ba**. Sau lần khởi động đầu, eFuse bị đốt vĩnh viễn.
+
+1. `bash scripts/build_secure.sh`: build `build-secure/` và kiểm chữ ký. Lần đầu sẽ tạo `keys/secure_boot_signing_key.pem`;
+   sao lưu khóa này **trước khi nạp**.
+2. Nạp **bootloader thủ công** theo lệnh ESP-IDF in ra (secure boot không tự nạp bootloader), rồi nạp bảng phân vùng
+   (0x10000), `ota_data_initial.bin` và app.
+3. Khởi động lần đầu, theo dõi log:
+   - bootloader tạo khóa flash encryption, mã hóa flash tại chỗ, đốt digest secure boot;
+   - app sinh khóa HMAC cho NVS (eFuse key 4) và khóa thiết bị.
+4. Kiểm tra bằng `espefuse.py summary`. Thử nạp một ảnh **không ký** thì phải bị từ chối.
+5. Chế độ `DEVELOPMENT` vẫn cho nạp lại qua UART (ảnh đã mã hóa). Chỉ chuyển sang `RELEASE` khi đã diễn tập đủ.
+6. Tăng `CONFIG_BOOTLOADER_APP_SECURE_VERSION` **chỉ khi vá lỗi bảo mật** (eFuse chỉ có 16 nấc).
 
 ---
 
-## 7. Định dạng và giao thức (tham chiếu)
+## 8. Định dạng và giao thức
 
-### 7.1 Manifest (`<class>/<type>.txt`) và chữ ký (`.sig`)
+### 8.1 Manifest (CBOR map, khóa số nguyên, trong COSE_Sign1 tag 18, protected `{1: -7}`)
 
-```
-format=1
-type=model                 # hoặc firmware
-class=vibe-s3
-seq=2                      # thiết bị chỉ nhận seq lớn hơn bản đã cài
-version=ae-v2              # nhãn hiển thị, [A-Za-z0-9._-]{1,23}
-size=21248
-sha256=<64 hex>            # file tải về: artifacts/blobs/<sha256>.bin
-min_fw_seq=1               # chỉ có ở model
-feature_ver=1              # chỉ có ở model
-max_err=0.02               # chỉ có ở model: dung sai self-test
-```
-- `.sig` = chữ ký ECDSA P-256 / SHA-256, dạng DER, trên **đúng từng byte** của `.txt`.
-- Khóa không biết thì bỏ qua (để mở rộng sau); khóa trùng thì từ chối.
-- Manifest phải nhỏ hơn 1024 byte.
+| Khóa | Ý nghĩa | | Khóa | Ý nghĩa |
+|---|---|---|---|---|
+| 1 | format = 2 | | 8 | min_fw_seq (model) |
+| 2 | type: 1 firmware, 2 model, 3 node | | 9 | feature_ver (model) |
+| 3 | class | | 10 | max_err tính bằng ppm (model) |
+| 4 | seq | | 11 | delta `{1 from_sha256, 2 from_size, 3 patch_size, 4 patch_sha256}` |
+| 5 | version | | 12 | secure_version (firmware) |
+| 6 | size · 7 sha256 của ảnh cuối | | khác | bỏ qua (đã được ký); trùng khóa thì từ chối |
 
-### 7.2 Gói mô hình (`model.pkg`)
+### 8.2 Gói mô hình v2
 
-Header 24 byte `"TMPK"`, rồi các bảng float32: mean, std, golden_x, golden_score. Sau đó là file `.tflite`, căn lề
-16 byte. Chi tiết ở `components/core/package.h`. Mọi thứ ảnh hưởng tới kết quả (chuẩn hóa, ngưỡng, mẫu kiểm tra) đều
-nằm **trong cùng một gói đã ký** với mô hình.
+Header 32 byte `"TMPK"` gồm: format 2, số đặc trưng, số mẫu golden, số lớp, ngưỡng, offset/len của autoencoder và
+bộ phân loại. Sau đó là các bảng float32 (mean, std, golden_x, golden_score, golden_class), rồi nhãn (16 byte mỗi
+nhãn), rồi 2 file `.tflite` căn lề 16 byte. Chi tiết ở `components/core/package.h`.
 
-### 7.3 API máy chủ (sau `<URL>/fota`)
+### 8.3 API máy chủ
 
 | Phương thức | Đường dẫn | Xác thực | Mô tả |
 |---|---|---|---|
-| GET | `/artifacts/<class>/<type>.txt\|.sig` | không | Caddy phát tĩnh, `Cache-Control: no-store` |
-| GET | `/artifacts/blobs/<sha256>.bin` | không | Caddy phát tĩnh (nội dung đã được bảo vệ bằng chữ ký) |
-| POST | `/api/v1/telemetry` | `X-Device-Id` + `Authorization: Bearer <token>` | JSON telemetry, kiểm tra kiểu và miền giá trị |
-| POST | `/api/v1/events` | như trên | `{kind, seq, result, reason, duration_ms}` |
-| GET | `/` | HTTP Basic `admin` | dashboard, tự làm mới mỗi 15 s |
-| GET | `/api/v1/devices` | HTTP Basic `admin` | danh sách thiết bị (JSON) |
-| GET | `/healthz` | không | kiểm tra sống |
+| GET | `/api/v1/update/{firmware,model,node}` | request ký | `.cose` dành cho thiết bị này (200) hoặc 204 |
+| POST | `/api/v1/telemetry` | request ký | + `calibrated`, `faults {label: count, unknown}` |
+| POST | `/api/v1/events` | request ký | kind: `fw_update`, `model_update`, `node_update`, `boot`, `calibration`, `drift` |
+| GET | `/artifacts/blobs/<sha256>.bin` | không | Caddy phát tĩnh |
+| GET | `/`, `/api/v1/devices`, `/api/v1/rollouts` | HTTP Basic admin | dashboard, JSON |
 
-Quản lý thiết bị **không có API công khai**, chỉ qua SSH: `python -m app.admin add|list|revoke`. Token chỉ lưu dạng
-SHA-256.
+Quản trị chỉ qua SSH: `app.admin enroll | list | revoke | rollout start|widen|promote|halt|list`.
 
-### 7.4 BLE
+### 8.4 BLE
 
-| Đặc tính | UUID | Quyền |
+| UUID `7b1e00NN-…` | Đặc tính | Quyền |
 |---|---|---|
-| Dịch vụ | `7b1e0001-5a1d-4f3c-9b8e-3c2a1f0e9d01` | |
-| status | `7b1e0002-…` | đọc, notify: `fw=1 model=2/ae-v2 score=0.31 thr=1.05 wifi=1 rssi=-58 up=600s last=...` |
-| config | `7b1e0003-…` | ghi (mã hóa): `ssid=` `pass=` `url=` `id=` `token=` `mode=run\|collect` `cmd=check\|reboot` |
+| 02 | status | đọc, notify (`id=<vân tay> fw=… model=…/… score= thr=…(cal) …`) |
+| 03 | config: `ssid pass url id mode cmd=check\|reboot\|calibrate` | ghi, mã hóa, 5 phút đầu |
+| 04 | identity: khóa công khai PEM | đọc |
+| 11 / 12 / 13 | OTA ctrl / data / status | ghi mã hóa / ghi (có hoặc không phản hồi) / đọc-notify |
 
-### 7.5 Khung dữ liệu thô (chế độ collect)
+### 8.5 SMP (gateway ↔ STM32)
 
-`A5 5A | u32 seq | u16 n | n × (i16 x, y, z) | u16 tổng các byte dữ liệu`, little-endian, UART 921600 baud.
+Header 8 byte (v1) + CBOR. Khung serial dùng base64, CRC-16/XMODEM, dòng ≤ 127 byte bắt đầu bằng `06 09` hoặc
+`04 14` (giống `smp.packet` và Zephyr). Các lệnh dùng: image upload, image state đọc/test, os reset.
 
 ---
 
-## 8. Bảo mật trong Giai đoạn 1
-
-| Tình huống | Hệ thống xử lý | Đã kiểm chứng |
-|---|---|---|
-| Kẻ tấn công chiếm máy chủ, đẩy firmware/mô hình của họ | Chữ ký không hợp lệ ⇒ từ chối | `run_e2e` "foreign signature" |
-| Sửa manifest sau khi ký | Chữ ký không khớp ⇒ từ chối | `test_core`, `run_e2e` |
-| Tráo file trên máy chủ | SHA-256 không khớp ⇒ từ chối, vùng đang chạy không bị đụng | `test_core`, `run_e2e` |
-| Phát lại bản cũ có lỗ hổng | `seq` phải tăng ⇒ bỏ qua | `test_core`, `run_e2e` |
-| Mô hình ký đúng nhưng hỏng | Golden self-test ⇒ từ chối, giữ mô hình cũ | `test_infer`, `run_e2e` |
-| Mất điện giữa chừng | A/B + một lần ghi nguyên tử; firmware: rollback bootloader | `test_core` (32 điểm cắt) |
-| Thiết bị giả gửi dữ liệu | Token riêng từng thiết bị, lưu dạng hash, thu hồi được | `pytest` máy chủ |
-| Người lạ đổi cấu hình qua BLE | Chỉ trong 5 phút sau khi bật + kết nối mã hóa | cần phần cứng |
-| Dữ liệu xấu gửi lên máy chủ | Kiểm kiểu/miền, từ chối NaN, giới hạn 64 KB, escape HTML | `pytest` máy chủ |
-
-**Chưa bảo vệ trong GĐ1** (để GĐ2): người có thiết bị trong tay đọc/ghi flash (cần Secure Boot v2 + Flash Encryption);
-token lộ thì giả được telemetry (GĐ2: khóa trong khối Digital Signature); tấn công từ chối dịch vụ vào máy chủ.
-
----
-
-## 9. Kết quả kiểm thử hiện tại (trên PC)
+## 9. Kết quả kiểm thử (trên PC)
 
 | Bộ test | Kết quả |
 |---|---|
-| `test_core` (C, ASan + UBSan) | **1662 kiểm tra, 0 lỗi**: đặc trưng khớp Python (≤ 2.7×10⁻⁶); 22 manifest; 9 luật; 12 gói hỏng; cắt điện ở 32 điểm luôn ra đúng v1 hoặc v2 |
-| `test_infer` (TFLM thật, ASan) | **36 kiểm tra, 0 lỗi**: self-test sai số 1.3×10⁻⁴; toàn chuỗi trên chip khớp Python ≤ 7×10⁻⁴; arena **3 248 byte**; mô hình **19 784 byte** |
-| `pytest` | **11 test** (ml, tools) + **5 test** máy chủ |
-| Build firmware ESP-IDF 5.5.6 | thành công, **1.35 MB** (vùng 3 MB còn trống 57 %), RAM tĩnh 69.5 % |
-| `run_e2e` | **22/22**: Caddy thật + fota + thiết bị giả lập; firmware thật được ký và "cài" |
-| Mô hình trên dữ liệu giả lập | F1 = 1.0, ROC-AUC = 1.0 trên tập test. Trên 45 phiên **mới** (seed khác): báo nhầm 0 %, phát hiện 100 % cả hai loại lỗi |
-
-> Dữ liệu giả lập dễ hơn dữ liệu thật nhiều. Số liệu đưa vào báo cáo phải lấy từ dữ liệu thu bằng ADXL345 (mục 6.6).
+| `test_core` (C, ASan + UBSan) | **67 324 kiểm tra, 0 lỗi**: CBOR; 32 manifest COSE; luật; 21 gói v2; cắt điện ở mọi thao tác; delta 2 cặp + 400 patch hỏng; BLE transfer; chữ ký request + bộ đếm; SMP; hiệu chỉnh khớp numpy; drift; **fuzz 220 000 đầu vào** |
+| Đối chiếu chéo | chữ ký do C tạo được `reqsig.py` (máy chủ) xác nhận và không dùng lại được với counter/đường dẫn khác; khung SMP do C tạo được thư viện `smp` giải mã |
+| `test_infer` (TFLite Micro, ASan) | **39 kiểm tra, 0 lỗi**: self-test 2 mô hình; điểm số khớp Python ≤ 9.3×10⁻⁴; lớp khớp 14/14; arena **3 248 + 1 824 byte**; mô hình **19 784 + 10 656 byte** |
+| `pytest` | **14** (ml, tools) + **5** (máy chủ) |
+| Firmware thường | **1.31 MB**, vùng 3 MB còn trống 56 % |
+| Firmware bảo mật | bootloader đã ký 0xc000 (còn trống 25 %), app **1.38 MB đã ký RSA**, `espsecure verify_signature` OK |
+| `run_e2e` | **27/27**: request ký/phát lại, delta (**563 byte thay vì 34 784, 1.6 %**), 5 tấn công, secure_version, canary hỏng tự dừng (2/8 thiết bị), rollout theo nhóm + promote, dashboard |
+| Mô hình (dữ liệu giả lập) | AE: F1 = 1.0, AUC = 1.0; bộ phân loại (phân tầng): 100 % trên 992 cửa sổ lỗi |
 
 ---
 
 ## 10. Đo đạc cho báo cáo (khi có phần cứng)
 
-| Chỉ tiêu (DESIGN mục 7) | Cách lấy số |
+| Chỉ tiêu | Cách lấy |
 |---|---|
-| F1 / ROC-AUC | `ml/out/metrics.json` sau `train.py` trên dữ liệu thật (chia theo phiên) |
-| Độ trễ xử lý mỗi cửa sổ | cột *proc/window* trên dashboard (trung bình 1 giờ), hoặc trường `proc_us` trong bảng `telemetry` |
-| Tài nguyên | log khởi động: `arena N bytes`; `idf.py size`; trường `heap` |
-| Lấy mẫu không mất | cột *dropped* (FIFO tràn + hàng đợi đầy) |
-| Thời gian cập nhật mô hình và firmware | cột *ms* trong bảng sự kiện (`duration_ms`) |
-| Chịu mất điện (N = 30) | publish bản mới, rút nguồn ngẫu nhiên khi log hiện `installing`/`downloading`, cắm lại; đếm lần thiết bị chạy đúng bản cũ hoặc mới (sự kiện + log) |
-| Chặn gói không hợp lệ | làm lại các kịch bản trong `tests/e2e/run_e2e.py` với thiết bị thật; xem sự kiện `rejected` |
-| Telemetry đầy đủ | đếm số bản ghi trong `telemetry` so với thời gian chạy / 10 s |
-
-Truy vấn nhanh trên Pi: `sqlite3 /srv/pi-server/projects/fota/data/fota.db "select kind,result,reason,duration_ms from events"`.
+| F1, AUC, ma trận nhầm lẫn | `ml/out/metrics.json` (dữ liệu thật, chia theo phiên) |
+| Thời gian xử lý mỗi cửa sổ | dashboard *proc/window* |
+| Thời gian cập nhật: full vs delta, Wi-Fi vs BLE | `duration_ms` trong sự kiện (lý do ghi `full`/`delta`); `ble_update.py` in thời gian và KiB/s |
+| Dung lượng truyền: full vs delta | `release.py` in kích thước patch; `describe()` |
+| Năng lượng mỗi lần cập nhật | `tools/energy.py` (mJ, mW, mA đỉnh) |
+| Tỉ lệ khôi phục khi mất điện | rút nguồn khi đang cập nhật (cả delta), đếm số lần thiết bị chạy đúng bản cũ hoặc mới |
+| Phát hiện drift | gắn khối nặng tăng dần, ghi thời điểm sự kiện `drift` |
+| Rollout | `fota rollout list`: tried/failed, thời điểm tự dừng |
+| Bảo mật | làm lại các kịch bản trong `docs/SECURITY-EVAL.md` với thiết bị thật |
 
 ---
 
 ## 11. Giới hạn đã biết
 
-- Chưa chạy trên phần cứng thật: driver ADXL345, BLE, Wi-Fi, rollback của bootloader và tốc độ thật cần kiểm chứng ở
-  tuần 1–3.
-- Self-test dùng kernel tham chiếu trên PC. Trên chip, ESP-NN có thể làm tròn khác một chút; dung sai `max_err = 0.02`
-  dư nhiều so với mức sai lệch đo được (10⁻⁴), nhưng phải xác nhận trên chip.
-- Trong lúc ghi flash (cập nhật), cache bị tắt nên ADXL345 có thể tràn FIFO vài lần, hiện ở cột *dropped*.
-- Giữa hai lần đổi tên file lúc publish, thiết bị có thể đọc được cặp manifest/chữ ký lệch nhau. Khi đó nó báo
-  `bad_signature` một lần rồi tự thử lại ở lần kiểm tra sau.
-- Kích thước tối đa: firmware 3 MB, gói mô hình 1 MB.
+- **Chưa chạy trên phần cứng:** BLE, Wi-Fi, ADXL345, rollback của bootloader, eFuse, MCUboot trên STM32 và INA219
+  đều cần kiểm chứng trên bo thật.
+- **Delta trong bộ giả lập:** `device_sim` luôn tải bản đầy đủ, vì detools không có bản dựng cho Windows. Đường delta
+  trên thiết bị được kiểm bằng `test_core` (cùng mã C với firmware), còn máy chủ phát patch được kiểm bằng `run_e2e`.
+- **Đường BLE OTA chạy trong luồng host của NimBLE:** cập nhật mô hình (nhỏ) không sao. Firmware dùng chế độ xóa dần
+  để tránh rớt kết nối, nhưng nếu kết nối vẫn rớt trên phần cứng thì chuyển phần ghi sang một task riêng.
+- **SMP:** mỗi request 256 byte. Tăng `CHUNK` cùng `CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE` nếu cần nhanh hơn.
+- **Máy chủ bị chiếm có thể giữ lại bản cập nhật** (xem SECURITY-EVAL, rủi ro còn lại).
 
 ---
 
@@ -418,13 +436,11 @@ Truy vấn nhanh trên Pi: `sqlite3 /srv/pi-server/projects/fota/data/fota.db "s
 
 | Hiện tượng | Nguyên nhân thường gặp |
 |---|---|
-| Build báo `update_pub.pem is missing` | chưa chạy `tools/keygen.py` |
-| Log `device id 0x.., expected 0xE5` | sai dây SPI, thiếu GND, sai chân CS |
-| `no Wi-Fi configured` | chưa provision qua BLE |
-| `provision.py`: *device refused* | quá 5 phút từ lúc bật: rút nguồn, cắm lại rồi làm ngay |
-| Sự kiện `rejected bad_signature` liên tục | firmware trên chip được build với khóa công khai khác khóa đang dùng để ký |
-| `rejected not_newer` không thấy (không có gì xảy ra) | `--seq` không lớn hơn bản đang chạy |
-| `rejected needs_newer_firmware` | mô hình phát hành với `--min-fw-seq` cao hơn firmware hiện tại |
-| `fw_update rolled_back` | firmware mới không đọc được cảm biến hoặc không tới được máy chủ trong 120 s |
-| Telemetry 401 | sai `id`/`token`, hoặc thiết bị đã bị `revoke` |
-| `collect.py` báo frames lost | cáp USB kém, sai baud (phải 921600) |
+| Mọi request 401 | chưa `enroll`, sai id, hoặc thiết bị đã bị `revoke`; dấu vân tay khóa không khớp |
+| `rejected bad_signature` | firmware build với `update_pub.pem` khác khóa đang ký |
+| `rejected secure_version_too_low` | ảnh build với `CONFIG_BOOTLOADER_APP_SECURE_VERSION` thấp hơn bộ đếm eFuse |
+| Delta không bao giờ được dùng | `--delta-from` không đúng bản đang chạy trên thiết bị (so SHA-256) |
+| `node_update rejected not_in_slot1` | ảnh STM32 ký bằng khóa khác `keys/mcuboot_ec256.pem` |
+| `node_update rolled_back` | app STM32 mới không qua self-check (INA219?) nên không tự xác nhận |
+| Rollout `halted` | xem sự kiện `rejected`/`rolled_back` của seq đó trên dashboard |
+| `ble_update.py`: *aborted: lost data* | sóng yếu: thêm `--reliable` |

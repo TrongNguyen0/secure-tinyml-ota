@@ -3,11 +3,13 @@
 
     python tools/provision.py scan
     python tools/provision.py status vibe-1a2b
-    python tools/provision.py set vibe-1a2b ssid=MyPhone pass=secret url=https://example.com/fota id=dev01 token=...
-    python tools/provision.py cmd vibe-1a2b check        (or: reboot)
+    python tools/provision.py identity vibe-1a2b > dev01.pem   (device public key, to enroll on the server)
+    python tools/provision.py set vibe-1a2b ssid=MyPhone pass=secret url=https://example.com/fota id=dev01
+    python tools/provision.py cmd vibe-1a2b check        (or: reboot, calibrate)
 
-Keys: ssid, pass, url (no trailing slash), id, token, mode=run|collect. "set" reboots the device afterwards so the
-new values take effect (use --no-reboot to skip).
+Keys: ssid, pass, url (no trailing slash), id, mode=run|collect. "set" reboots the device afterwards so the new
+values take effect (use --no-reboot to skip). "calibrate" re-derives the anomaly threshold from the next ~50 s of
+data: run it only while the machine is known to be healthy.
 """
 import argparse
 import asyncio
@@ -16,7 +18,8 @@ from bleak import BleakClient, BleakScanner
 
 STATUS = "7b1e0002-5a1d-4f3c-9b8e-3c2a1f0e9d01"
 CONFIG = "7b1e0003-5a1d-4f3c-9b8e-3c2a1f0e9d01"
-KEYS = {"ssid", "pass", "url", "id", "token", "mode"}
+IDENTITY = "7b1e0004-5a1d-4f3c-9b8e-3c2a1f0e9d01"
+KEYS = {"ssid", "pass", "url", "id", "mode"}
 
 
 async def connect(name: str) -> BleakClient:
@@ -45,13 +48,14 @@ async def main() -> None:
     sub = ap.add_subparsers(dest="action", required=True)
     sub.add_parser("scan")
     sub.add_parser("status").add_argument("name")
+    sub.add_parser("identity").add_argument("name")
     s = sub.add_parser("set")
     s.add_argument("name")
     s.add_argument("items", nargs="+", help="key=value")
     s.add_argument("--no-reboot", action="store_true")
     c = sub.add_parser("cmd")
     c.add_argument("name")
-    c.add_argument("command", choices=["check", "reboot"])
+    c.add_argument("command", choices=["check", "reboot", "calibrate"])
     a = ap.parse_args()
 
     if a.action == "scan":
@@ -67,6 +71,8 @@ async def main() -> None:
     try:
         if a.action == "status":
             print((await client.read_gatt_char(STATUS)).decode())
+        elif a.action == "identity":
+            print((await client.read_gatt_char(IDENTITY)).decode(), end="")
         elif a.action == "set":
             for item in a.items:
                 await write(client, item)

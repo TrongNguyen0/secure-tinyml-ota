@@ -7,6 +7,7 @@
 | **README.md** (file này) | Hệ thống chạy như thế nào, chức năng, cách dùng từng bước, kết quả kiểm thử |
 | [../CHANGELOG.md](../CHANGELOG.md) | Lịch sử thay đổi, quyết định, các lỗi đã phát hiện và sửa |
 | [../docs/DESIGN.md](../docs/DESIGN.md) | Bản thiết kế gốc: bài toán, phần cứng, 2 giai đoạn, chỉ tiêu |
+| [../giai-doan-2](../giai-doan-2/README.md) | Giai đoạn 2 (Đồ án tốt nghiệp): mở rộng từ đúng mã nguồn này |
 
 **Trạng thái:** toàn bộ phần mềm Giai đoạn 1 đã viết xong và **đã kiểm thử trên PC**: test C, test suy luận TFLite
 Micro, test Python, build firmware thật, test đầu-cuối với máy chủ thật. **Chưa chạy trên phần cứng thật**; các bước

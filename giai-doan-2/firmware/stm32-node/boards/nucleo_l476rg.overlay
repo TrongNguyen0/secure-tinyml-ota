@@ -1,0 +1,40 @@
+/*
+ * USART1 (PA9 TX / PA10 RX, Arduino D8/D2)  <-> ESP32-S3 UART1 (GPIO18 RX / GPIO17 TX): SMP from the gateway
+ * USART2 (ST-Link virtual COM)               -> PC: console + energy CSV at 460800 baud (tools/energy.py)
+ * I2C1   (PB8 SCL / PB9 SDA, Arduino D15/D14) <-> INA219 at 0x40, shunt 0.1 ohm, in series with the ESP32-S3 supply
+ * PA0    (Arduino A0)                         <-  ESP32-S3 CONFIG_APP_PIN_ENERGY_MARKER (high during an update)
+ */
+/ {
+	chosen {
+		zephyr,uart-mcumgr = &usart1;
+	};
+
+	zephyr,user {
+		marker-gpios = <&gpioa 0 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+&usart1 {
+	pinctrl-0 = <&usart1_tx_pa9 &usart1_rx_pa10>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	status = "okay";
+};
+
+&usart2 {
+	current-speed = <460800>;
+};
+
+&i2c1 {
+	pinctrl-0 = <&i2c1_scl_pb8 &i2c1_sda_pb9>;
+	pinctrl-names = "default";
+	clock-frequency = <I2C_BITRATE_FAST>;
+	status = "okay";
+
+	ina219: ina219@40 {
+		compatible = "ti,ina219";
+		reg = <0x40>;
+		shunt-milliohm = <100>;
+		lsb-microamp = <100>;
+	};
+};

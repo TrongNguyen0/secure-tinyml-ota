@@ -177,6 +177,12 @@ def main():
         for text in ("sim01", "imbalance 2", "halted", "auto-halted", "candidates/model-5.cose", "fleet7"):
             expect(f"dashboard shows {text!r}", text in page, True)
     finally:
+        if not all(results):  # diagnostics before the containers disappear: requests that did not return 200
+            logs = subprocess.run([*app, "logs", "--no-log-prefix", "fota"], cwd=pi, env=ENV, capture_output=True,
+                                  text=True).stdout
+            for line in logs.splitlines():
+                if '"status"' in line and '"status": 200' not in line:
+                    print(line)
         if not a.keep:
             subprocess.run([*app, "down", "-v", "--rmi", "local"], cwd=pi, env=ENV, capture_output=True)
             subprocess.run([*core, "down", "-v"], cwd=pi, env=ENV, capture_output=True)

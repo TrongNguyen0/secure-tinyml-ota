@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS rollouts (
     id INTEGER PRIMARY KEY, type TEXT NOT NULL, dev_class TEXT NOT NULL, file TEXT NOT NULL, seq INTEGER NOT NULL,
     version TEXT, percent INTEGER NOT NULL, grp TEXT NOT NULL DEFAULT '', halt_ratio REAL NOT NULL,
-    min_samples INTEGER NOT NULL, status TEXT NOT NULL, created REAL NOT NULL, note TEXT);
+    min_samples INTEGER NOT NULL, status TEXT NOT NULL, created REAL NOT NULL, note TEXT,
+    after_event INTEGER NOT NULL DEFAULT 0);  -- only events with a larger id count for this rollout
 """
 
 
@@ -170,9 +171,10 @@ def offer(con, dev: sqlite3.Row, kind: str) -> Path | None:
 
 
 def rollout_stats(con, r: sqlite3.Row) -> tuple[int, int]:
-    """(devices that tried, devices whose latest attempt failed) for the rollout's seq."""
-    rows = con.execute("SELECT device_id, result FROM events WHERE kind=? AND seq=? AND ts>=? ORDER BY ts",
-                       (EVENT_KIND[r["type"]], r["seq"], r["created"])).fetchall()
+    """(devices that tried, devices whose latest attempt failed) for the rollout's seq. Events are selected by id,
+    not time: wall clocks jump (NTP, VM resync), autoincrement ids do not."""
+    rows = con.execute("SELECT device_id, result FROM events WHERE kind=? AND seq=? AND id>? ORDER BY id",
+                       (EVENT_KIND[r["type"]], r["seq"], r["after_event"])).fetchall()
     latest = {row["device_id"]: row["result"] for row in rows}
     return len(latest), sum(1 for res in latest.values() if res in FAILED)
 

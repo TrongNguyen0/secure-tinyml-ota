@@ -29,6 +29,8 @@ from release import release  # noqa: E402
 
 BASE = "http://127.0.0.1:18080/fota"
 ENV = os.environ | {"MSYS_NO_PATHCONV": "1"}
+if hasattr(os, "getuid"):  # Linux/macOS: the fota container must own ./data, which this script creates
+    ENV["FOTA_UID"] = str(os.getuid())
 results = []
 
 

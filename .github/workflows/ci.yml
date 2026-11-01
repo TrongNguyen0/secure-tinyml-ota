@@ -18,6 +18,9 @@ jobs:
       run:
         working-directory: ${{ matrix.phase }}
     steps:
+      - name: Free disk space (ESP-IDF image, TensorFlow and two firmware builds overflow the runner's ~14 GB)
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
+        working-directory: /
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -49,6 +52,8 @@ jobs:
   stm32-node:
     runs-on: ubuntu-24.04
     steps:
+      - name: Free disk space (the Zephyr CI image alone does not fit on a stock runner)
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/checkout@v4
       - name: Zephyr v4.4.2 + MCUboot (sysbuild), nucleo_l476rg
         run: |

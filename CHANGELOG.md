@@ -5,6 +5,18 @@ ra sao**. Phần lỗi là tư liệu tốt cho chương "Kiểm thử" của b�
 
 ---
 
+## 2026-11-01 — Lần chạy CI đầu tiên trên GitHub
+
+Repo được đẩy lên GitHub (private, `TrongNguyen0/secure-tinyml-ota`). CI chạy trên máy Ubuntu sạch, khác hẳn máy
+Windows dùng khi phát triển, và cả 3 job đều lỗi:
+
+| # | Lỗi | Phát hiện bởi | Hậu quả nếu không sửa | Cách sửa |
+|---|---|---|---|---|
+| 19 | Test e2e tạo thư mục `data/` với uid của người chạy (1001 trên máy CI), còn container fota chạy với uid 1000: app không mở được `fota.db`, container khởi động lại liên tục, lệnh `exec` bị kill (mã 137). Docker Desktop trên Windows không kiểm quyền nên không lộ ra | CI Linux | E2e không chạy được trên mọi máy Linux có uid khác 1000 (trên Pi thì đúng, vì user mặc định là 1000) | `run_e2e.py` truyền uid hiện tại qua `FOTA_UID` (compose đã hỗ trợ sẵn) |
+| 20 | Hết dung lượng đĩa: image ESP-IDF + TensorFlow + 2 bản build firmware (giai đoạn 2), và image Zephyr CI (job STM32) vượt ~14 GB trống của máy CI | CI | CI luôn đỏ | Bước đầu mỗi job xóa Android SDK, .NET, GHC, CodeQL có sẵn trên runner (~30 GB) |
+
+---
+
 ## 2026-11-01 — Giai đoạn 2 (Đồ án tốt nghiệp)
 
 ### Tổ chức

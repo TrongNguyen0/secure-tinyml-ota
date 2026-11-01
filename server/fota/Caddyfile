@@ -1,0 +1,17 @@
+# Imported by pi-server's Caddyfile. Caddy tries the longest path first.
+
+# Signed update files, served straight from disk. Content-addressed blobs may be cached; manifests must not be.
+handle_path /fota/artifacts/* {
+	root * /etc/caddy/projects/fota/artifacts
+	@manifest path *.txt *.sig
+	header @manifest Cache-Control "no-store"
+	file_server
+}
+
+redir /fota /fota/
+handle_path /fota/* {
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy fota:8000
+}

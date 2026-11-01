@@ -1,0 +1,69 @@
+menu "Secure TinyML OTA"
+
+    config APP_DEVICE_CLASS
+        string "Device class (must match the manifests' class=)"
+        default "vibe-s3"
+
+    config APP_SERVER_URL
+        string "Default server base URL, e.g. https://example.com/fota (no trailing slash)"
+        default ""
+        help
+            Can be changed at runtime over BLE (url=...). Quick-tunnel URLs change on every Pi restart.
+
+    config APP_WIFI_SSID
+        string "Default Wi-Fi SSID (BLE: ssid=...)"
+        default ""
+
+    config APP_WIFI_PASSWORD
+        string "Default Wi-Fi password (BLE: pass=...)"
+        default ""
+
+    config APP_DEVICE_ID
+        string "Default device id (BLE: id=...)"
+        default ""
+
+    config APP_DEVICE_TOKEN
+        string "Default device token (BLE: token=...). Leave empty for anything committed to git."
+        default ""
+
+    config APP_ALLOW_HTTP
+        bool "Allow plain http:// server URLs (LAN tests only)"
+        default n
+        help
+            Updates stay authenticated by their signatures, but the device token would travel in clear text.
+
+    config APP_UPDATE_INTERVAL_S
+        int "Seconds between update checks"
+        default 300
+
+    config APP_TELEMETRY_INTERVAL_S
+        int "Seconds between telemetry reports"
+        default 10
+
+    config APP_BOOT_VALIDATE_TIMEOUT_S
+        int "A new firmware must pass its self-check within this many seconds, or it rolls back"
+        default 120
+
+    config APP_BLE_CONFIG_WINDOW_S
+        int "BLE configuration is accepted only this many seconds after boot (physical presence)"
+        default 300
+
+    menu "ADXL345 pins"
+        config APP_PIN_SCLK
+            int "SCLK"
+            default 12
+        config APP_PIN_MOSI
+            int "MOSI (SDA/SDI)"
+            default 11
+        config APP_PIN_MISO
+            int "MISO (SDO)"
+            default 13
+        config APP_PIN_CS
+            int "CS"
+            default 10
+        config APP_PIN_INT1
+            int "INT1"
+            default 9
+    endmenu
+
+endmenu
